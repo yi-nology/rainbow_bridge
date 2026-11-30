@@ -199,3 +199,54 @@ GET /api/v1/release/asset/{snapshot_id}/{asset_id}
 这些快照读取与导出使用 `Cache-Control: no-store`。跟随 active 的接入方不能无条件缓存五分钟后再称“实时切换”；如果自行设计缓存，应明确刷新周期及可接受的生效延迟。固定版本内容不可修改，但逻辑删除会阻止新的服务端读取；客户端已下载的副本无法被远程撤回。
 
 重试仅用于网络故障和适当的临时服务错误，不能盲目重试 400/404/409/410。失败不应被客户端悄悄替换为编辑区配置。
+
+## 8. 渠道与环境发现
+
+```http
+GET /api/v1/runtime/overview
+```
+
+该入口在管理员会话白名单内，不需要管理员凭据，适合消费端在没有管理端权限时做渠道发现。
+只返回生效中的环境与渠道，不含任何配置内容。
+
+```json
+{
+  "code": 200,
+  "msg": "OK",
+  "data": {
+    "total": 1,
+    "list": [
+      {
+        "environment_key": "prod",
+        "environment_name": "生产环境",
+        "environment_id": "31111111-2222-4333-8444-555555555555",
+        "sort_order": 10,
+        "pipelines": [
+          {
+            "pipeline_key": "main",
+            "pipeline_name": "默认渠道",
+            "scope_id": "31111111-2222-4333-8444-555555555555",
+            "environment_id": "31111111-2222-4333-8444-555555555555",
+            "sort_order": 20
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `data.total` | 生效环境数量 |
+| `data.list[].environment_key` / `environment_name` | 环境标识与名称 |
+| `data.list[].environment_id` | 环境代次 ID |
+| `data.list[].sort_order` | 环境排序序号，与管理端 `environment.sort_order` 语义一致 |
+| `data.list[].pipelines[].pipeline_key` / `pipeline_name` | 渠道标识与名称 |
+| `data.list[].pipelines[].scope_id` | 渠道代次 ID |
+| `data.list[].pipelines[].environment_id` | 所属环境代次 ID |
+| `data.list[].pipelines[].sort_order` | 渠道排序序号，与管理端 `pipeline.sort_order` 语义一致 |
+
+排序是本接口的显式契约：`list` 按环境的 `sort_order` 升序排列，每个环境的 `pipelines` 按渠道的 `sort_order` 升序排列，
+`sort_order` 相同时按创建时间升序。`sort_order` 缺省表示 0，消费端应把缺失字段按 0 处理后再排序，
+不要依赖数组本身恰好有序。

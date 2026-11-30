@@ -49,6 +49,9 @@ message PipelineOverview {
   string pipeline_name = 2;
   string scope_id = 3;
   string environment_id = 4;
+  // sort_order keeps the management-side ordering semantics on the public
+  // overview endpoint, so consumers without admin credentials can restore it.
+  int32 sort_order = 5;
 }
 
 // EnvironmentOverview contains environment info and its pipelines.
@@ -57,6 +60,9 @@ message EnvironmentOverview {
   string environment_name = 2;
   repeated PipelineOverview pipelines = 3;
   string environment_id = 4;
+  // sort_order keeps the management-side ordering semantics on the public
+  // overview endpoint, so consumers without admin credentials can restore it.
+  int32 sort_order = 5;
 }
 
 // RuntimeOverviewData is the data wrapper for runtime overview.

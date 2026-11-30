@@ -55,21 +55,72 @@ Headers:
   x-pipeline: main
 ```
 
+响应使用统一信封：`code` 为 200 表示成功，失败信息在 `msg`；`data` 是当前生效快照的元数据与配置数组。
+需要固定版本号、原文内容或导出静态包时，改用 `/api/v1/runtime/release` 系列接口。
+
 **响应**：
 ```json
 {
-  "code": 0,
-  "message": "success",
+  "code": 200,
+  "msg": "OK",
   "data": {
-    "api_base_url": "https://api.example.com",
-    "theme_color": "#1677FF",
-    "features": {
-      "dark_mode": true,
-      "new_ui": false
-    }
+    "snapshot_id": "31111111-2222-4333-8444-555555555555",
+    "version": "v1.0",
+    "selection_mode": "active",
+    "scope_id": "31111111-2222-4333-8444-555555555555",
+    "environment": {
+      "environment_key": "prod",
+      "environment_name": "生产环境",
+      "pipeline_key": "main",
+      "pipeline_name": "默认渠道"
+    },
+    "configs": [
+      {
+        "resource_key": "theme",
+        "alias": "theme_color",
+        "name": "主题色",
+        "type": "text",
+        "content": "#1677FF"
+      }
+    ]
   }
 }
 ```
+
+### 渠道发现（无需管理员凭据）
+
+消费端没有管理员凭据时，用 `GET /api/v1/runtime/overview` 获取生效的环境与渠道：
+
+```http
+GET /api/v1/runtime/overview
+```
+
+```json
+{
+  "code": 200,
+  "msg": "OK",
+  "data": {
+    "total": 1,
+    "list": [
+      {
+        "environment_key": "prod",
+        "environment_name": "生产环境",
+        "sort_order": 10,
+        "pipelines": [
+          {
+            "pipeline_key": "main",
+            "pipeline_name": "默认渠道",
+            "sort_order": 20
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`sort_order` 是管理端配置的排序序号（缺省为 0），列表已按它升序排列；消费端仍应把缺失字段按 0 处理后再排序，
+不要依赖数组顺序。
 
 ## 前端集成
 
@@ -79,7 +130,7 @@ Headers:
 ```typescript
 interface ConfigResponse {
   code: number;
-  message: string;
+  msg: string;
   data: Record<string, any>;
 }
 
@@ -119,8 +170,8 @@ class RainbowBridge {
 
     const result: ConfigResponse = await response.json();
     
-    if (result.code !== 0) {
-      throw new Error(result.message);
+    if (result.code !== 200) {
+      throw new Error(result.msg);
     }
 
     // 更新缓存
@@ -190,10 +241,10 @@ export function useConfig<T = Record<string, any>>(options: UseConfigOptions) {
           },
         });
         const result = await response.json();
-        if (result.code === 0) {
+        if (result.code === 200) {
           setConfig(result.data);
         } else {
-          throw new Error(result.message);
+          throw new Error(result.msg);
         }
       } catch (err) {
         setError(err as Error);
@@ -254,10 +305,10 @@ export function useConfig<T = Record<string, any>>(options: UseConfigOptions) {
         },
       });
       const result = await response.json();
-      if (result.code === 0) {
+      if (result.code === 200) {
         config.value = result.data;
       } else {
-        throw new Error(result.message);
+        throw new Error(result.msg);
       }
     } catch (err) {
       error.value = err as Error;
@@ -315,7 +366,7 @@ class RainbowBridge {
         let (data, _) = try await URLSession.shared.data(for: request)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let code = json["code"] as? Int,
-              code == 0,
+              code == 200,
               let configData = json["data"] as? [String: Any] else {
             throw NSError(domain: "RainbowBridge", code: -1)
         }
@@ -369,8 +420,8 @@ class RainbowBridge(
             val type = object : TypeToken<Map<String, Any>>() {}.type
             val result: Map<String, Any> = gson.fromJson(body, type)
             
-            if (result["code"] != 0.0) {
-                throw Exception(result["message"] as? String ?: "Unknown error")
+            if (result["code"] != 200.0) {
+                throw Exception(result["msg"] as? String ?: "Unknown error")
             }
             
             result["data"] as Map<String, Any>

@@ -34,6 +34,8 @@ func (s *Service) GetRuntimeOverview(ctx context.Context) (*runtime.RuntimeOverv
 				EnvironmentId: pl.EnvironmentID,
 				PipelineKey:   pl.PipelineKey,
 				PipelineName:  pl.PipelineName,
+				// 公开 overview 链路也带上管理端配置的排序语义,消费端无需管理员凭据即可还原顺序。
+				SortOrder: int32(pl.SortOrder), // #nosec G115 -- sort order is a small non-negative int
 			})
 		}
 
@@ -42,6 +44,7 @@ func (s *Service) GetRuntimeOverview(ctx context.Context) (*runtime.RuntimeOverv
 			EnvironmentKey:  env.EnvironmentKey,
 			EnvironmentName: env.EnvironmentName,
 			Pipelines:       pipelineOverviews,
+			SortOrder:       int32(env.SortOrder), // #nosec G115 -- sort order is a small non-negative int
 		})
 	}
 

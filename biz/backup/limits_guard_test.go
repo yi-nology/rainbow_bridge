@@ -123,9 +123,14 @@ func TestDiskFreeNeverNegative(t *testing.T) {
 // of two uint64 filesystem counters is performed in uint64 space and clamped
 // to MaxInt64, never wrapped into a negative int64.
 func TestDiskFreeOverflowClamps(t *testing.T) {
-	got := saturatingFreeSpace(^uint64(0), ^uint64(0))
-	if got != int64(^uint64(0)>>1) {
-		t.Fatalf("saturatingFreeSpace(MaxUint64, MaxUint64) = %d, want MaxInt64", got)
+	maxInt64 := int64(^uint64(0) >> 1)
+	got := saturatingFreeSpace(^uint64(0), maxInt64)
+	if got != maxInt64 {
+		t.Fatalf("saturatingFreeSpace(MaxUint64, MaxInt64) = %d, want MaxInt64", got)
+	}
+	got = saturatingFreeSpace(^uint64(0), -1)
+	if got != 0 {
+		t.Fatalf("saturatingFreeSpace(MaxUint64, -1) = %d, want 0", got)
 	}
 	got = saturatingFreeSpace(0, 0)
 	if got != 0 {
@@ -134,6 +139,41 @@ func TestDiskFreeOverflowClamps(t *testing.T) {
 	got = saturatingFreeSpace(3, 4)
 	if got != 12 {
 		t.Fatalf("saturatingFreeSpace(3, 4) = %d, want 12", got)
+	}
+}
+
+// TestDiskFreeOverflowWrapsBelowMaxInt64 is the case that proves the
+// pre-multiplication guard is load-bearing rather than redundant.
+//
+// A uint64 product that wraps can land *below* MaxInt64 (e.g. 2^63 * 2 == 0),
+// so a post-multiplication "did it exceed MaxInt64?" clamp would NOT catch it
+// and would report "no free space" for a filesystem that has plenty.
+// Only the pre-multiplication division check catches this.
+func TestDiskFreeOverflowWrapsBelowMaxInt64(t *testing.T) {
+	maxInt64 := int64(^uint64(0) >> 1)
+	// 2^63 * 2 wraps to 0 in uint64 space.
+	got := saturatingFreeSpace(uint64(1)<<63, 2)
+	if got != maxInt64 {
+		t.Fatalf("saturatingFreeSpace(2^63, 2) = %d, want MaxInt64 (wrapped product would be 0)", got)
+	}
+	// 2^32 * 2^32 also wraps to 0.
+	got = saturatingFreeSpace(uint64(1)<<32, int64(uint64(1)<<32))
+	if got != maxInt64 {
+		t.Fatalf("saturatingFreeSpace(2^32, 2^32) = %d, want MaxInt64 (wrapped product would be 0)", got)
+	}
+}
+
+// TestNormalizeBlockSizeRejectsNegative pins the Linux semantic that the
+// gosec finding pointed at: on Linux syscall.Statfs_t.Bsize is int64, so a
+// negative block size would wrap to a huge uint64 and make the free-space
+// figure wrong (reporting "plenty of space" for a broken filesystem).
+// The normalisation must clamp it to zero instead.
+func TestNormalizeBlockSizeRejectsNegative(t *testing.T) {
+	if got := normalizeBlockSize(-1); got != 0 {
+		t.Fatalf("normalizeBlockSize(-1) = %d, want 0", got)
+	}
+	if got := normalizeBlockSize(4096); got != 4096 {
+		t.Fatalf("normalizeBlockSize(4096) = %d, want 4096", got)
 	}
 }
 

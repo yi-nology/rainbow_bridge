@@ -27,7 +27,7 @@ func saturatingFreeSpace(blocks, blockSize uint64) int64 {
 	// Check for overflow BEFORE multiplying: the uint64 product itself wraps
 	// (MaxUint64*MaxUint64 == 1), so a post-multiplication comparison would
 	// already have lost the information it is supposed to catch.
-	if blockSize != 0 && blocks > uint64(math.MaxInt64)/blockSize {
+	if blockSize != 0 && blocks > math.MaxInt64/blockSize {
 		return math.MaxInt64
 	}
 	free := blocks * blockSize

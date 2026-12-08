@@ -1,5 +1,34 @@
 # rainbow_bridge CHANGELOG
 
+## [v5.4.2] — 2026-12-09
+
+### 修复
+
+- **backup** · zip 大小防护不再被负 limit 静默关闭：`biz/backup/validate.go` 里
+  `entry.UncompressedSize64 > uint64(limits.MaxExtractedBytes)` 的比较，limits 为 int64，
+  负值转 uint64 会回绕成约 1.8e19 ⇒ 这条「太大就拒」的判断恒为假。
+  修复后先排除负值再比较，entry 与 manifest 两处大小防护均生效（#60）。
+- **backup** · 磁盘可用空间计算在 Linux 上不再把负的 block size 回绕成巨大值：
+  `syscall.Statfs_t.Bsize` 在 Linux 是 int64（Darwin 是 uint32），
+  `uint64(stat.Bsize)` 在 Bsize 为负时回绕 ⇒ 可用空间被算成 MaxInt64（"空间无限"），
+  空间检查形同虚设。修复后 block size 统一走 int64 并钳负值为 0，
+  乘法在 uint64 空间完成并饱和到 MaxInt64（#60）。
+
+### 新增
+
+- **runtime** · `runtime/overview` 暴露 pipeline / environment 的 `sort_order`。
+
+### 杂项
+
+- **deps** · `vue/` 依赖链抬到 Trivy 修复版本（nanoid / postcss / source-map-js /
+  @vue/server-renderer），主干 `Security Scan` 的 Trivy 面不再因 9 条 HIGH 长期红（#60）。
+- **deps** · Go 依赖批量抬升（minio-go / protobuf / gorm-postgres / x-crypto / go-sqlite）。
+- **deps-docs** · 修复文档依赖锁步错位，@vuepress 家族对齐 rc.32 / rc.138。
+- **ci** · actions/setup-go、actions/setup-node 升到 v7。
+- **release** · 本版本一并收录此前已写入 CHANGELOG 但未打 tag 的 v5.4.1 段
+  （恢复公开的 `GET /api/v1/runtime/config` 与 `GET /api/v1/runtime/static`，
+  渠道更新恢复 v5.3.0 的表单 / Protobuf / JSON 兼容行为）。
+
 ## [v5.4.1] — 2026-11-20
 
 - 恢复公开的 `GET /api/v1/runtime/config` 和 `GET /api/v1/runtime/static`，兼容已有 Insights 客户端和品牌资源打包。两条入口沿用 `v5.2.0` 的调用方式，读取当前生效快照。`GET /api/v1/runtime/release` 和 `GET /api/v1/runtime/release/static` 继续用于版本读取和固定导出。

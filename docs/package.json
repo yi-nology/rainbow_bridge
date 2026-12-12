@@ -9,7 +9,7 @@
   },
   "license": "Apache-2.0",
   "devDependencies": {
-    "@vuepress/bundler-vite": "2.0.0-rc.32",
+    "@vuepress/bundler-vite": "2.0.0-rc.33",
     "@vuepress/plugin-search": "2.0.0-rc.138",
     "@vuepress/theme-default": "2.0.0-rc.138",
     "sass-embedded": "^1.98.0",

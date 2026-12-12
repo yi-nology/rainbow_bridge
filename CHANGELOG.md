@@ -20,6 +20,9 @@
 
 ### 杂项
 
+- **deps** · `github.com/klauspost/compress` 抬到 **v1.20.2**（Trivy 新公告 CVE-2026-116591：
+  crafted zstd 压缩输入可致 DoS，修复版本 v1.20.2；此前装的 v1.19.2）。
+  主干 `Security Scan` 的 Trivy 面因此转红，本版本一并抬到修复版本（#60）。
 - **security** · 核对 Gosec 排除清单时发现资源上传的文件名未做 `filepath.Base` 归一化，存在路径穿越
   （写入侧 `biz/service/asset_service.go:217`，读取侧 `biz/service/asset_service.go:293`、
   `biz/service/resource_files.go:112`）。本版本**未修复**，已立单跟踪（#73）；

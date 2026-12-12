@@ -75,7 +75,11 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.25.x'
+          # 与 ci.yml 同口径：Go 版本从 go.mod 取，不写死。
+          # 写死 1.25.x 时，go.mod 的 `go 1.26.0` 指令会把它顶红
+          # （go: go.mod requires go >= 1.26.0 (running go 1.25.14; GOTOOLCHAIN=local)）
+          # ⇒ 五个平台的构建作业在「Download Go dependencies」全红、Release 流水线发不出去。
+          go-version-file: go.mod
       
       - name: Download Go dependencies
         run: go mod download

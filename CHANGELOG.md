@@ -1,5 +1,31 @@
 # rainbow_bridge CHANGELOG
 
+## [v5.4.4] — 2026-12-12
+
+### 修复
+
+- **ci** · 主干 `Security Scan` 的 Gosec 作业改为带配置运行（`args: -conf .gosec.json ./...`）。
+  排除规则集中在仓根 `.gosec.json`：16 条规则、18 条排除项 —— G703 / G701 / G201 走**路径级**收窄
+  （`tests/e2e/.*`、`script/qa-dbtool/.*`、`biz/service/release_storage\.go`），
+  其余 13 条为**仓级**排除。逐条理由写在 `docs/security/gosec-exclusions.md`，
+  取数基线（gosec 2.30.0，CI run 48113782260，main@f1a3743，2026-12-08T17:06:54Z，197 条 / 16 规则）
+  见 `docs/security/gosec-baseline.json`（#60）。
+
+### 新增
+
+- **ci** · `script/check-gosec-exclusions.py`：核对「`.gosec.json` ↔ 排除清单文档 ↔ 基线」三方一致
+  （覆盖完整、无空排除、规则集一致、路径逐条一致、范围一致、条数一致、文档不可掏空），
+  并自带变异自证（8 种变异必须全部被判红）。该脚本在 Gosec 作业里运行 ⇒
+  排除清单不能悄悄变松、变空或与文档脱节（#60）。
+
+### 杂项
+
+- **security** · 核对 Gosec 排除清单时发现资源上传的文件名未做 `filepath.Base` 归一化，存在路径穿越
+  （写入侧 `biz/service/asset_service.go:217`，读取侧 `biz/service/asset_service.go:293`、
+  `biz/service/resource_files.go:112`）。本版本**未修复**，已立单跟踪（#73）；
+  如实标注与修法见 `docs/security/gosec-exclusions.md` §5 —— 该处的 G304 已被仓级排除覆盖、
+  门禁会静音它，修完才能把 G304 拆回路径级排除（#60）。
+
 ## [v5.4.3] — 2026-12-09
 
 ### 修复

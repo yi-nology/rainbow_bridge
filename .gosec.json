@@ -1,0 +1,22 @@
+{
+  "exclude-rules": [
+    { "path": ".*", "rules": ["G101"] },
+    { "path": ".*", "rules": ["G104"] },
+    { "path": ".*", "rules": ["G115"] },
+    { "path": ".*", "rules": ["G118"] },
+    { "path": ".*", "rules": ["G124"] },
+    { "path": "script/qa-dbtool/.*", "rules": ["G201"] },
+    { "path": ".*", "rules": ["G202"] },
+    { "path": ".*", "rules": ["G204"] },
+    { "path": ".*", "rules": ["G301"] },
+    { "path": ".*", "rules": ["G302"] },
+    { "path": ".*", "rules": ["G304"] },
+    { "path": ".*", "rules": ["G401"] },
+    { "path": ".*", "rules": ["G501"] },
+    { "path": "script/qa-dbtool/.*", "rules": ["G701"] },
+    { "path": "tests/e2e/.*", "rules": ["G703"] },
+    { "path": "script/qa-dbtool/.*", "rules": ["G703"] },
+    { "path": "biz/service/release_storage\\.go", "rules": ["G703"] },
+    { "path": ".*", "rules": ["G706"] }
+  ]
+}

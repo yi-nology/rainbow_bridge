@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
@@ -109,7 +108,11 @@ func (s *Service) readManagedAssetFileBytes(ctx context.Context, asset *model.As
 		}
 		return payload, nil
 	}
-	fullPath := filepath.Join(dataDirectory, asset.Path)
+	// 读侧第二道防线:asset.Path 来自数据库,越界即拒绝(#73)。
+	fullPath, pathErr := assetDiskPath(asset.Path)
+	if pathErr != nil {
+		return nil, pathErr
+	}
 	payload, err := os.ReadFile(fullPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

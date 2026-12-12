@@ -123,6 +123,12 @@ func (s *Service) copyOneConfigAsset(ctx context.Context, sp *Logic, oldID, alia
 	if fileName == "" {
 		fileName = fileID
 	}
+	// 源文件名可能来自旧数据 ⇒ 同样归一化,保证落库名与磁盘名一致(#73)。
+	normalizedName, nameErr := normalizeAssetFileName(fileName)
+	if nameErr != nil {
+		return migrationAssetTarget{}, nil, &migrationFailure{fileID: oldID, kind: migrationFailureAssetWriteFailed, cause: nameErr}
+	}
+	fileName = normalizedName
 	write, err := s.writeAssetPayload(ctx, fileID, fileName, &FileUploadInput{
 		EnvironmentKey: targetScope.EnvironmentKey,
 		PipelineKey:    targetScope.PipelineKey,
@@ -153,7 +159,7 @@ func (s *Service) copyOneConfigAsset(ctx context.Context, sp *Logic, oldID, alia
 	if err := s.verifyMigratedAssetBytes(ctx, write.relativePath, payload, oldID); err != nil {
 		return migrationAssetTarget{}, files, err
 	}
-	return migrationAssetTarget{fileID: fileID, fileName: source.FileName}, files, nil
+	return migrationAssetTarget{fileID: fileID, fileName: fileName}, files, nil
 }
 
 // readMigrationSourceAsset 校验源资源:元数据必须存在、属于源配置范围且文件可读。

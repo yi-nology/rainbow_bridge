@@ -46,7 +46,7 @@
 | G204 | 1 | 全仓 | `.*` | 部署方自有 | 被执行的二进制路径来自部署方自有的 host 配置 `h.cfg.Binary`；参数是本进程刚写出的临时配置文件路径，不是请求数据 | `pkg/businesshost/host.go:137` |
 | G301 | 8 | 全仓 | `.*` | 可接受 | 目录权限 0755：release / db / log 目录需同机运维可读。gosec 期望 ≤0750 | `biz/backup/paths.go:39`、`biz/service/archive_import.go:384`、`biz/service/release_service.go:258`、`biz/service/release_storage.go:51,135`、`biz/service/service.go:329`、`pkg/database/database.go:94`、`pkg/logging/logging.go:19` |
 | G302 | 4 | 全仓 | `.*` | 可接受 | 文件权限 0644：导出产物与前端静态资源需可读。gosec 期望 ≤0600 | `biz/service/archive_import.go:387`、`biz/service/asset_service.go:173`、`biz/service/release_storage.go:138`、`pkg/businesshost/http.go:77` |
-| G304 | 30 | 全仓 | `.*` | 误报为主（含 2 处待修） | 路径由变量拼接。backup 侧的路径条目统一经 `safeRelativePath` 校验（5 处调用点），release 侧写入目标统一经 `ensureWithinRoot` 校验，其余是仓内固定子目录 / 部署方自有目录拼接。**其中 2 处是真实缺陷，见 §5** | 误报 28 处：backup 侧 14（`biz/backup/**`）、`biz/service/release_snapshot_store.go:69`、`biz/service/release_storage.go:122,138,184`、`pkg/config/config.go:190`（部署方给的 `--config` 路径）等；**待修 2 处**：`biz/service/resource_files.go:113`、`biz/handler/asset/asset_service.go:272` |
+| G304 | 30 | 全仓 | `.*` | 误报为主 | 路径由变量拼接。backup 侧的路径条目统一经 `safeRelativePath` 校验（5 处调用点），release 侧写入目标统一经 `ensureWithinRoot` 校验，asset 侧自 v5.4.5 起写入前统一经 `assetDiskPath` 做根目录包含校验（文件名另经 `normalizeAssetFileName` 归一化），其余是仓内固定子目录 / 部署方自有目录拼接。**曾覆盖的 2 处真实缺陷已在 v5.4.5 修掉，见 §5** | 误报 28 处：backup 侧 14（`biz/backup/**`）、`biz/service/release_snapshot_store.go:69`、`biz/service/release_storage.go:122,138,184`、`pkg/config/config.go:190`（部署方给的 `--config` 路径）等；**已修 2 处**：`biz/service/asset_service.go`（写入侧文件名归一化 + 落盘根目录包含校验）与 `biz/service/resource_files.go`（读取侧根目录包含校验）—— 见 §5 与 v5.4.5 |
 | G401 | 1 | 全仓 | `.*` | 死代码 | `GetMD5Hash` 用 md5 做非安全摘要；**全仓零调用**（只有定义，没有任何引用点） | `pkg/common/common.go:72`（定义在 `:71`） |
 | G501 | 1 | 全仓 | `.*` | 死代码 | 同上：`crypto/md5` 的 import 被 G501 拦，唯一用处就是上面那个零调用函数 | `pkg/common/common.go:5` |
 | G701 | 2 | 路径级 | `script/qa-dbtool/.*` | 本地工具 | 本地 QA 脚本直连 SQLite，查询串由命令行参数拼装（列名走白名单校验），不暴露在远程入口 | `script/qa-dbtool/main.go:112,126` |
@@ -66,20 +66,34 @@
 | 可接受 | 权限 / 日志等属有意为之且风险可接受 | 可长期排除，收紧前先对齐部署文档 |
 | 存量债务 | 真实存在但本轮不改（改了就动业务语义） | 必须给出收紧路径，见 §6 |
 
-## 5. 已知待修：G304 里的真实路径穿越
+## 5. 已修：G304 曾覆盖的真实路径穿越（v5.4.5）
 
-排除不等于没病。**G304 的仓级排除覆盖了下面 2 处真实缺陷**，必须跟单：
+排除不等于没病。**G304 的仓级排除曾覆盖下面 2 处真实缺陷**，v5.4.5 已修（issue #73）：
 
-- **写入侧** `biz/service/asset_service.go:217`：`relativePath := filepath.Join(uploadDirectory, fileID, fileName)`，
+- **写入侧** `biz/service/asset_service.go`：`relativePath := filepath.Join(uploadDirectory, fileID, fileName)`，
   其中 `fileName` 直接取自 multipart 的 `fileHeader.Filename`（`biz/handler/asset/asset_service.go:183`），
   **没有做 `filepath.Base` 归一化**。`filepath.Join` 会把 `..` 折叠掉 ⇒ 文件名可越出 `data/uploads/<fileID>/`；
   落盘用 `os.OpenFile(..., O_CREATE|O_EXCL, 0644)`（已存在会失败，但新路径仍可创建）。
-- **读取侧** `biz/service/asset_service.go:293` 与 `biz/service/resource_files.go:112`：
+- **读取侧** `biz/service/asset_service.go`（`GetAssetFile`）与 `biz/service/resource_files.go`：
   用 `filepath.Join(dataDirectory, asset.Path)` 读回，而 `asset.Path` 就是上面那条相对路径。
-- **对比**：backup 侧有统一校验 `safeRelativePath`（`biz/backup/paths.go:199`，5 处调用点），asset 侧**没有**。
+- **对比**：backup 侧有统一校验 `safeRelativePath`（`biz/backup/paths.go:199`，5 处调用点），asset 侧此前**没有**。
 - **触发前提**：已认证且具备资源上传权限的调用方（multipart `filename` 可控）。
-- **建议修法**：上传时 `fileName = filepath.Base(fileName)` 并落库存归一化后的名字；读侧写入前做根目录包含校验
-  （与 `safeRelativePath` 同款）。修完后可把 G304 从「全仓」拆成路径级排除，逐步收窄。
+
+### v5.4.5 的修法
+
+1. **写入侧归一化**：新增 `biz/service/asset_path_safety.go` 的 `normalizeAssetFileName`——
+   反斜杠按分隔符处理（Windows 客户端会带全路径）后只取最后一段；归一化后为空 / `.` / `..` /
+   含 NUL / 超长 ⇒ 拒绝。归一化后的名字同时落库，保证「库里看到的」与「磁盘上的」是同一个名字。
+   `writeAssetPayload` 是所有写入路径的唯一收口点（`UploadAsset` 与跨范围迁移都经它）。
+2. **读侧根目录包含校验**：新增 `assetDiskPath`——把库里的相对路径解析为 `data` 目录内的落盘路径，
+   越界即拒绝；读取侧（`GetAssetFile` / `readManagedAssetFileBytes` / 冻结校验 / release 取源）全部改走它。
+   库里的 `asset.Path` 可能来自旧数据或导入数据 ⇒ 不假设它安全。
+3. **表驱动测试**（`biz/service/asset_path_safety_test.go`）：文件名取 `../../evil.txt`、`..\evil.txt`、
+   空名、含分隔符、超长名；端到端用例断言落盘位置与「data 目录之外没有文件」。
+   判据做过变异自证：还原成修复前行为（不归一化 + 无包含校验）后用例判红（逃逸落点 `data/evil.txt`、`../evil.txt`）。
+
+⚠️ **排除清单本身还没收紧**：G304 仍是仓级排除（`.*`），见 §6。代码修好不等于门禁变严——
+真正变严要等 G304 拆成路径级排除（需按 CI 的 gosec 2.30.0 重新取数）。
 
 ## 6. 如何收紧（每条排除的退出条件）
 
@@ -90,7 +104,7 @@
 | G118 | 设计使然，保持排除 |
 | G301 / G302 | 若目录 / 文件权限收到 0750 / 0600 并同步部署文档，可整条收回 |
 | G401 / G501 | 删掉零调用的 `GetMD5Hash` ⇒ 两条排除同时收回 |
-| G304 | 修完 §5 并给 asset 侧补路径校验 ⇒ 从「全仓」拆成路径级排除，逐条收窄 |
+| G304 | 代码侧已修（v5.4.5：文件名归一化 + 根目录包含校验）；下一轮把 G304 从「全仓」拆成路径级排除，逐条收窄——收窄必须按 CI 的 gosec 2.30.0 重新取数，并把 asset 侧的落盘点（`biz/service/asset_path_safety.go` 及其调用方）一并纳入路径级排除 |
 | G101 / G124 / G202 / G204 / G706 | 启发式误报，长期排除；**gosec 升级时必须复核**（基线 diff 会把新版本多出来的发现暴露出来） |
 
 ## 7. 门禁自检：配置 ↔ 文档 ↔ 基线三方一致

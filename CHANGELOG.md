@@ -1,5 +1,25 @@
 # rainbow_bridge CHANGELOG
 
+## [v5.4.5] — 2026-12-12
+
+### 修复
+
+- **security** · 资源上传的文件名未归一化 ⇒ 路径穿越（CWE-22）已修复（#73）。
+  写入侧此前把 multipart 的 `filename` 直接拼进落盘路径，`filepath.Join` 会把 `..` 折叠掉
+  ⇒ 文件名可越出 `data/uploads/<fileID>/`；读取侧用 `filepath.Join(dataDirectory, asset.Path)`
+  读回，同样可越界。触发前提：已认证、且具备资源上传权限的调用方（multipart `filename` 可控）。
+  - 写入侧：新增 `biz/service/asset_path_safety.go` 的 `normalizeAssetFileName`——
+    反斜杠按分隔符处理（Windows 客户端会带全路径）后只取最后一段；
+    归一化后为空 / `.` / `..` / 含 NUL / 超长（>255 字节）一律拒绝；归一化后的名字同时落库。
+    `writeAssetPayload` 是所有写入路径的唯一收口点（`UploadAsset` 与跨范围迁移都经它）。
+  - 读取侧：新增 `assetDiskPath`——把库里的相对路径解析为 `data` 目录内的落盘路径，越界即拒绝；
+    `GetAssetFile` / `readManagedAssetFileBytes` / 冻结校验 / release 取源全部改走它
+    （库里的 `asset.Path` 可能来自旧数据或导入数据 ⇒ 不假设它安全）。
+  - 表驱动测试 + 端到端用例：文件名取 `../../evil.txt`、`..\evil.txt`、空名、含分隔符、超长名；
+    端到端断言落盘位置与「data 目录之外没有文件」。判据做过变异自证：还原成修复前行为后判红
+    （逃逸落点 `data/evil.txt`、`../evil.txt`）。
+- **docs** · `docs/security/gosec-exclusions.md` §5 由「已知待修」改为「已修（v5.4.5）」并写明修法；
+  §3 的 G304 行改注「2 处已修」；§6 写明「代码侧已修、排除清单收紧待下一轮按 CI 的 gosec 2.30.0 重新取数」（#73）。
 ## [v5.4.4] — 2026-12-12
 
 ### 修复

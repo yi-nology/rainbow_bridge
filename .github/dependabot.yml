@@ -28,6 +28,31 @@ updates:
     commit-message:
       prefix: "chore(deps-docs)"
     open-pull-requests-limit: 5
+    # ⚠️ @vuepress 家族**必须锁步**，不能让 dependabot 单抬任何一个。
+    #
+    # 两条版本线：core 线（vuepress / @vuepress/core / @vuepress/client /
+    # @vuepress/bundler-vite，当前 rc.32）与 theme/plugin 线（@vuepress/theme-default /
+    # @vuepress/plugin-search，当前 rc.138）。两条线**独立发版**，而 client 的
+    # 预构建 dist 里留着裸的 `@internal/*` / `@temp/*` 别名 ⇒ 只有「家族组合」
+    # 对得上时，渲染期才解析得了那些别名。
+    #
+    # 实测（2026-12-13）：单抬任一个都立刻把 docs 构建打红 ——
+    #   PR #64（vuepress rc.32→rc.33）⇒ 渲染期 `Cannot find package
+    #   '@internal/routes'`；PR #67（theme-default rc.138→rc.144）⇒
+    #   `Cannot find package '@temp/theme-helper'`。
+    # 这是同一类事故的第二次（第一次：91202a8「锁步错位」）。
+    #
+    # ⇒ 升级 @vuepress 家族走**人工**：手动改 package.json + 重生成 lock，
+    # 并在本地实跑 `npm run docs:build` 确认绿，再提 PR。
+    ignore:
+      - dependency-name: "vuepress"
+        versions: [">=2.0.0-rc.33"]
+      - dependency-name: "@vuepress/bundler-vite"
+        versions: [">=2.0.0-rc.33"]
+      - dependency-name: "@vuepress/theme-default"
+        versions: [">=2.0.0-rc.139"]
+      - dependency-name: "@vuepress/plugin-search"
+        versions: [">=2.0.0-rc.139"]
 
   # GitHub Actions
   - package-ecosystem: "github-actions"

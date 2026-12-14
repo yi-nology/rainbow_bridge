@@ -1,0 +1,1414 @@
+{
+ "schema": 1,
+ "source": {
+  "tool": "gosec",
+  "version": "2.30.0",
+  "runner": "securego/gosec@sha256:7bcf1edbab3e80d8006a28d53e7031a9c9775be8eec30679e4adc1f51d272121",
+  "workflow": "Security Scan / Gosec Security Scan",
+  "ciRunId": "48113782260",
+  "ciJobId": "147645581921",
+  "commit": "f1a37437dc6db6b362642d8d57a6c22ade67dfd9",
+  "capturedAt": "2026-12-08T17:06:54Z",
+  "note": "gosec 2.30.0 in CI on main@f1a3743; local dev gosec reports 196 (missing pkg/businesshost/http.go:81 G118)"
+ },
+ "total": 197,
+ "rules": {
+  "G101": 3,
+  "G104": 47,
+  "G115": 77,
+  "G118": 5,
+  "G124": 3,
+  "G201": 1,
+  "G202": 1,
+  "G204": 1,
+  "G301": 8,
+  "G302": 4,
+  "G304": 30,
+  "G401": 1,
+  "G501": 1,
+  "G701": 2,
+  "G703": 12,
+  "G706": 1
+ },
+ "findings": [
+  {
+   "rule": "G101",
+   "file": "biz/service/auth_errors.go",
+   "line": 10,
+   "severity": "HIGH",
+   "confidence": "LOW"
+  },
+  {
+   "rule": "G101",
+   "file": "biz/service/auth_errors.go",
+   "line": 11,
+   "severity": "HIGH",
+   "confidence": "LOW"
+  },
+  {
+   "rule": "G101",
+   "file": "biz/service/auth_errors.go",
+   "line": 16,
+   "severity": "HIGH",
+   "confidence": "LOW"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 47,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 100,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 124,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 132,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 173,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 193,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 207,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 231,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 234,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 241,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 254,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/backup/switch.go",
+   "line": 261,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/application_config.go",
+   "line": 55,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/candidate.go",
+   "line": 280,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/compare_rows.go",
+   "line": 41,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/compare_rows.go",
+   "line": 47,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/compare_rows.go",
+   "line": 88,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/compare_rows.go",
+   "line": 94,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/control.go",
+   "line": 168,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/kubernetes.go",
+   "line": 132,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/logical_stream.go",
+   "line": 99,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/logical_stream.go",
+   "line": 149,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/logical_stream.go",
+   "line": 150,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/logical_stream.go",
+   "line": 230,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/logical_stream.go",
+   "line": 239,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/manifest.go",
+   "line": 112,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/manifest.go",
+   "line": 213,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/postgres.go",
+   "line": 25,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/runtime_zip.go",
+   "line": 40,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/maintenance/switch.go",
+   "line": 258,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/service/archive_entries.go",
+   "line": 106,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/service/archive_export.go",
+   "line": 70,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/service/archive_import.go",
+   "line": 394,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/service/auth_repository.go",
+   "line": 59,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/service/maintenance_objects.go",
+   "line": 42,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/service/release_snapshot_minio.go",
+   "line": 183,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/service/release_snapshot_minio.go",
+   "line": 207,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "biz/service/release_source.go",
+   "line": 93,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "cmd/release-storage/main.go",
+   "line": 125,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "pkg/businesshost/http.go",
+   "line": 62,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "pkg/maintcontrol/guard.go",
+   "line": 149,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "pkg/maintenancegateway/gateway.go",
+   "line": 74,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 147,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 175,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 240,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 243,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G104",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 244,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/asset/asset_service.go",
+   "line": 42,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/asset/asset_service.go",
+   "line": 51,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/asset/asset_service.go",
+   "line": 65,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/asset/asset_service.go",
+   "line": 191,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/asset/asset_service.go",
+   "line": 195,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/auth/auth_service.go",
+   "line": 93,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/backup/backup_service.go",
+   "line": 59,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/common.go",
+   "line": 168,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 53,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 57,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 113,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 117,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 164,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 205,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 227,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 245,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 271,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/config/config_service.go",
+   "line": 280,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 48,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 102,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 106,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 161,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 165,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 169,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 191,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 192,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 193,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 194,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/environment/environment_service.go",
+   "line": 231,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/freeze/freeze_service.go",
+   "line": 158,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/freeze/freeze_service.go",
+   "line": 167,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/freeze/freeze_service.go",
+   "line": 176,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/freeze/freeze_service.go",
+   "line": 208,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/freeze/freeze_service.go",
+   "line": 222,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/freeze/freeze_service.go",
+   "line": 231,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 61,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 65,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 141,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 145,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 208,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 212,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 216,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 238,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 239,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 240,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/pipeline/pipeline_service.go",
+   "line": 287,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_compare.go",
+   "line": 201,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_compare.go",
+   "line": 227,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_compare.go",
+   "line": 227,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_compare.go",
+   "line": 228,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_compare.go",
+   "line": 228,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_compare.go",
+   "line": 231,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_compare.go",
+   "line": 232,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_compare.go",
+   "line": 232,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 341,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 352,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 362,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 389,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 394,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 400,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 434,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 437,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 440,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/release/release_service.go",
+   "line": 443,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 72,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 79,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 83,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 121,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 125,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 197,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 375,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 375,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 496,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/handler/transfer/transfer_service.go",
+   "line": 500,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/service/auth_password.go",
+   "line": 123,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/service/environment_service.go",
+   "line": 133,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G115",
+   "file": "biz/service/pipeline_service.go",
+   "line": 161,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G118",
+   "file": "biz/backup/create.go",
+   "line": 65,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G118",
+   "file": "biz/backup/preview.go",
+   "line": 138,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G118",
+   "file": "biz/backup/restore.go",
+   "line": 113,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G118",
+   "file": "pkg/businesshost/host.go",
+   "line": 156,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G118",
+   "file": "pkg/businesshost/http.go",
+   "line": 81,
+   "severity": "HIGH",
+   "confidence": "MEDIUM"
+  },
+  {
+   "rule": "G124",
+   "file": "biz/maintenanceweb/result_cookie.go",
+   "line": 58,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G124",
+   "file": "biz/service/auth_session.go",
+   "line": 202,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G124",
+   "file": "biz/service/auth_session.go",
+   "line": 215,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G201",
+   "file": "script/qa-dbtool/main.go",
+   "line": 91,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G202",
+   "file": "biz/backup/auth_preserve.go",
+   "line": 46,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G204",
+   "file": "pkg/businesshost/host.go",
+   "line": 137,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G301",
+   "file": "biz/backup/paths.go",
+   "line": 39,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G301",
+   "file": "biz/service/archive_import.go",
+   "line": 384,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G301",
+   "file": "biz/service/release_service.go",
+   "line": 258,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G301",
+   "file": "biz/service/release_storage.go",
+   "line": 51,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G301",
+   "file": "biz/service/release_storage.go",
+   "line": 135,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G301",
+   "file": "biz/service/service.go",
+   "line": 329,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G301",
+   "file": "pkg/database/database.go",
+   "line": 94,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G301",
+   "file": "pkg/logging/logging.go",
+   "line": 19,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G302",
+   "file": "biz/service/archive_import.go",
+   "line": 387,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G302",
+   "file": "biz/service/asset_service.go",
+   "line": 173,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G302",
+   "file": "biz/service/release_storage.go",
+   "line": 138,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G302",
+   "file": "pkg/businesshost/http.go",
+   "line": 77,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/archive.go",
+   "line": 24,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/archive.go",
+   "line": 115,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/atomicfile.go",
+   "line": 22,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/boot.go",
+   "line": 171,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/files.go",
+   "line": 198,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/files.go",
+   "line": 203,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/files.go",
+   "line": 237,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/identity.go",
+   "line": 22,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/journal.go",
+   "line": 124,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/journal.go",
+   "line": 145,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/preview.go",
+   "line": 243,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/preview.go",
+   "line": 275,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/syncdir_unix.go",
+   "line": 9,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/backup/validate.go",
+   "line": 296,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/handler/asset/asset_service.go",
+   "line": 272,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/handler/backup/backup_service.go",
+   "line": 411,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/maintenance/config.go",
+   "line": 52,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/maintenance/object_store.go",
+   "line": 120,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/maintenanceweb/config.go",
+   "line": 34,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/service/archive_export.go",
+   "line": 68,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/service/archive_import.go",
+   "line": 376,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/service/archive_import.go",
+   "line": 387,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/service/asset_service.go",
+   "line": 173,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/service/release_snapshot_store.go",
+   "line": 69,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/service/release_storage.go",
+   "line": 122,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/service/release_storage.go",
+   "line": 138,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/service/release_storage.go",
+   "line": 184,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "biz/service/resource_files.go",
+   "line": 113,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "pkg/config/config.go",
+   "line": 190,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G304",
+   "file": "script/qa-dbtool/main.go",
+   "line": 183,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G401",
+   "file": "pkg/common/common.go",
+   "line": 72,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G501",
+   "file": "pkg/common/common.go",
+   "line": 5,
+   "severity": "MEDIUM",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G701",
+   "file": "script/qa-dbtool/main.go",
+   "line": 112,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G701",
+   "file": "script/qa-dbtool/main.go",
+   "line": 126,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "biz/service/release_storage.go",
+   "line": 51,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "biz/service/release_storage.go",
+   "line": 55,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "script/qa-dbtool/main.go",
+   "line": 183,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 147,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 159,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 175,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 216,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 223,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 230,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 240,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 243,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G703",
+   "file": "tests/e2e/remote-api/backend-fixes/remote/main.go",
+   "line": 244,
+   "severity": "HIGH",
+   "confidence": "HIGH"
+  },
+  {
+   "rule": "G706",
+   "file": "main.go",
+   "line": 50,
+   "severity": "LOW",
+   "confidence": "HIGH"
+  }
+ ]
+}

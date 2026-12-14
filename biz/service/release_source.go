@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -51,7 +50,11 @@ func (s *Service) inspectReleaseSource(ctx context.Context, asset *model.Asset) 
 		}
 		return releaseSource{Path: asset.Path, Size: info.Size, Modified: info.LastModified, ETag: info.ETag, VersionID: info.VersionID, MinIO: true}, nil
 	}
-	path := filepath.Join(dataDirectory, asset.Path)
+	// 读侧第二道防线:asset.Path 来自数据库,越界即拒绝(#73)。
+	path, pathErr := assetDiskPath(asset.Path)
+	if pathErr != nil {
+		return releaseSource{}, releaseSourceFailure(ctx, pathErr)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return releaseSource{}, releaseSourceFailure(ctx, err)

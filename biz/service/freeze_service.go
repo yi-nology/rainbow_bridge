@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -315,7 +314,10 @@ func (s *Service) managedResourceReadability(ctx context.Context, asset *model.A
 		}
 		return "", nil
 	}
-	fullPath := filepath.Join(dataDirectory, asset.Path)
+	fullPath, pathErr := assetDiskPath(asset.Path)
+	if pathErr != nil {
+		return "", pathErr
+	}
 	if _, err := os.Stat(fullPath); err != nil {
 		if os.IsNotExist(err) {
 			return "file_missing", nil

@@ -97,6 +97,13 @@ func (s *Service) UploadAsset(ctx context.Context, input *FileUploadInput) (*com
 	if fileName == "" {
 		fileName = fileID
 	}
+	// 文件名来自 multipart 的 filename,完全由调用方控制 ⇒ 落盘前必须归一化成单个安全片段(#73)。
+	// 归一化后的名字同时落库,保证「库里看到的」与「磁盘上的」是同一个名字。
+	normalizedName, nameErr := normalizeAssetFileName(fileName)
+	if nameErr != nil {
+		return nil, "", nameErr
+	}
+	fileName = normalizedName
 
 	var (
 		asset      *model.Asset
@@ -191,12 +198,17 @@ func writeManagedFileExclusive(fullPath string, data []byte) error {
 func (s *Service) writeAssetPayload(ctx context.Context, fileID, fileName string, input *FileUploadInput) (assetPayload, error) {
 	contentType := detectContentType(input.ContentType, input.Data)
 	fileSize := int64(len(input.Data))
+	// 所有写入路径的唯一收口点:文件名先归一化成单个安全片段(#73)。
+	safeName, err := normalizeAssetFileName(fileName)
+	if err != nil {
+		return assetPayload{}, err
+	}
 	if s.config != nil && s.config.Storage.Type == "minio" {
 		client, err := s.getMinioClient()
 		if err != nil {
 			return assetPayload{}, err
 		}
-		objectName := managedObjectName(input.EnvironmentKey, input.PipelineKey, fileID, fileName)
+		objectName := managedObjectName(input.EnvironmentKey, input.PipelineKey, fileID, safeName)
 		exists, err := s.minioObjectExists(ctx, objectName)
 		if err != nil {
 			return assetPayload{}, err
@@ -214,8 +226,12 @@ func (s *Service) writeAssetPayload(ctx context.Context, fileID, fileName string
 	if err := ensureUploadDir(fileID); err != nil {
 		return assetPayload{}, err
 	}
-	relativePath := filepath.Join(uploadDirectory, fileID, fileName)
-	fullPath := filepath.Join(dataDirectory, relativePath)
+	relativePath := filepath.Join(uploadDirectory, fileID, safeName)
+	// 落盘前做根目录包含校验:即便上游漏了归一化,也越不出 data 目录(#73)。
+	fullPath, err := assetDiskPath(relativePath)
+	if err != nil {
+		return assetPayload{}, err
+	}
 	if err := writeManagedFileExclusive(fullPath, input.Data); err != nil {
 		return assetPayload{}, err
 	}
@@ -234,7 +250,11 @@ func (s *Service) removeAssetPayload(ctx context.Context, payload assetPayload) 
 		}
 		return client.RemoveObject(ctx, s.config.Storage.Minio.Bucket, payload.relativePath, minio.RemoveObjectOptions{})
 	}
-	return os.Remove(filepath.Join(dataDirectory, payload.relativePath))
+	cleanupPath, err := assetDiskPath(payload.relativePath)
+	if err != nil {
+		return err
+	}
+	return os.Remove(cleanupPath)
 }
 
 func (s *Service) GetAssetFile(ctx context.Context, fileID string) (*model.Asset, string, error) {
@@ -290,7 +310,11 @@ func (s *Service) GetAssetFile(ctx context.Context, fileID string) (*model.Asset
 		return asset, tempPath, nil
 	} else {
 		// 使用本地存储
-		fullPath := filepath.Join(dataDirectory, asset.Path)
+		// 读侧第二道防线:asset.Path 来自数据库,越界即拒绝(#73)。
+		fullPath, pathErr := assetDiskPath(asset.Path)
+		if pathErr != nil {
+			return nil, "", pathErr
+		}
 		fmt.Printf("[DEBUG] GetAssetFile: fullPath=%s, dataDirectory=%s, asset.Path=%s\n", fullPath, dataDirectory, asset.Path)
 		if _, err := os.Stat(fullPath); err != nil {
 			fmt.Printf("[DEBUG] os.Stat failed: %v\n", err)

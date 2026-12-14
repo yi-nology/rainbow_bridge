@@ -121,7 +121,11 @@ func indexZipEntries(ctx context.Context, reader *zip.Reader, limits Limits) (ma
 			issues = append(issues, "non_regular_entry:"+name)
 			continue
 		}
-		if entry.UncompressedSize64 > uint64(limits.MaxExtractedBytes) {
+		// Compare in uint64 space, but only after ruling out a negative limit:
+		// a negative MaxExtractedBytes converted to uint64 wraps to a huge value,
+		// which would silently disable this size guard (the entry would always
+		// pass) — the exact opposite of what the limit is for.
+		if limits.MaxExtractedBytes < 0 || entry.UncompressedSize64 > uint64(limits.MaxExtractedBytes) {
 			issues = append(issues, "entry_exceeds_size_limit:"+name)
 			continue
 		}
@@ -136,7 +140,9 @@ func indexZipEntries(ctx context.Context, reader *zip.Reader, limits Limits) (ma
 }
 
 func readManifest(entry *zip.File, limits Limits) (*Manifest, []string) {
-	if entry.UncompressedSize64 > uint64(limits.MaxManifestBytes) {
+	// Same guard as indexZipEntries: a negative limit must not be allowed
+	// to wrap into a huge uint64 and disable the manifest size check.
+	if limits.MaxManifestBytes < 0 || entry.UncompressedSize64 > uint64(limits.MaxManifestBytes) {
 		return nil, []string{"manifest_too_large"}
 	}
 	handle, err := entry.Open()

@@ -91,7 +91,7 @@ X-CSRF-Token: <当前会话令牌>
 }
 ```
 
-alias 创建后不可改，name 可改；content 在管理请求中是字符串，object/keyvalue 需传编码后的 JSON 字符串。`web_link` 的 content 为 JSON 对象字符串，支持 `url`、`icon_url`、`sort_order` 以及可选的 `username`、`password`（登录凭据随快照明文保存，只应在允许展示凭据的可见范围配置，消费端默认打码展示）。配置删除直接传 environment_key、pipeline_key、resource_key，不套 config。
+alias 创建后不可改，name 可改；content 在管理请求中是字符串，object/keyvalue 需传编码后的 JSON 字符串。`web_link` 的 content 为 JSON 对象字符串，支持 `url`、`icon_url`、`sort_order` 以及可选的 `username`、`password`、`token`（登录凭据/令牌随快照明文保存，只应在允许展示凭据的可见范围配置，消费端默认打码展示）。配置删除直接传 environment_key、pipeline_key、resource_key，不套 config。
 
 环境 create/update 使用 `{"environment":{...}}`，字段含 environment_key、environment_name、description、sort_order、is_active。渠道 create/update 使用顶层 environment_key 与 `pipeline` 对象，内含 environment_key、pipeline_key、pipeline_name、description、sort_order、is_active。列表成功 data 为 `{total,list}`，详情为 `{environment}` 或 `{pipeline}`。
 

@@ -4,6 +4,7 @@ export interface WebLinkContent {
   sort_order?: number
   username?: string
   password?: string
+  token?: string
 }
 
 export function parseWebLinkContent(content: string): WebLinkContent | null {

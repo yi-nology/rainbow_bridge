@@ -138,7 +138,7 @@ func TestNormalizeWebLinkContentPreservesQueryAndFragment(t *testing.T) {
 }
 
 func TestNormalizeWebLinkContentCredentials(t *testing.T) {
-	normalized, err := normalizeWebLinkContent(`{"url":"http://10.60.226.43:30896/","username":"  tuxbuddy  ","password":"p@ss word ","extra":"drop"}`)
+	normalized, err := normalizeWebLinkContent(`{"url":"http://10.60.226.43:30896/","username":"  tuxbuddy  ","password":"p@ss word ","token":"  tok-123  ","extra":"drop"}`)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -152,12 +152,15 @@ func TestNormalizeWebLinkContentCredentials(t *testing.T) {
 	if payload["password"] != "p@ss word " {
 		t.Fatalf("password = %q", payload["password"])
 	}
+	if payload["token"] != "tok-123" {
+		t.Fatalf("token = %v", payload["token"])
+	}
 	if _, ok := payload["extra"]; ok {
 		t.Fatalf("extra field should be dropped")
 	}
 
 	// 空字符串/null 不输出凭据字段
-	normalized, err = normalizeWebLinkContent(`{"url":"http://example.com","username":"   ","password":""}`)
+	normalized, err = normalizeWebLinkContent(`{"url":"http://example.com","username":"   ","password":"","token":"   "}`)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -171,6 +174,9 @@ func TestNormalizeWebLinkContentCredentials(t *testing.T) {
 	if _, ok := payload["password"]; ok {
 		t.Fatalf("empty password should be omitted")
 	}
+	if _, ok := payload["token"]; ok {
+		t.Fatalf("empty token should be omitted")
+	}
 
 	invalid := []struct {
 		name    string
@@ -183,6 +189,9 @@ func TestNormalizeWebLinkContentCredentials(t *testing.T) {
 		{"password control char", `{"url":"http://example.com","password":"bad\tpass"}`, "密码不能包含控制字符"},
 		{"username too long", `{"url":"http://example.com","username":"` + strings.Repeat("a", 257) + `"}`, "账号长度不能超过 256 个字符"},
 		{"password too long", `{"url":"http://example.com","password":"` + strings.Repeat("a", 513) + `"}`, "密码长度不能超过 512 个字符"},
+		{"token not string", `{"url":"http://example.com","token":123}`, "令牌必须为字符串"},
+		{"token control char", `{"url":"http://example.com","token":"bad\n.token"}`, "令牌不能包含控制字符"},
+		{"token too long", `{"url":"http://example.com","token":"` + strings.Repeat("a", 513) + `"}`, "令牌长度不能超过 512 个字符"},
 	}
 	for _, test := range invalid {
 		t.Run(test.name, func(t *testing.T) {

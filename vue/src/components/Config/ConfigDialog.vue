@@ -75,6 +75,7 @@ const webLinkIconUrl = ref('')
 const webLinkSortOrder = ref('')
 const webLinkUsername = ref('')
 const webLinkPassword = ref('')
+const webLinkToken = ref('')
 const errors = ref<{ field: string; message: string }[]>([])
 
 const isEditing = computed(() => !!props.editingConfig)
@@ -126,6 +127,7 @@ function applyWebLinkServerError(message: string): boolean {
   else if (/排序/.test(message)) field = 'web-link-sort'
   else if (/账号/.test(message)) field = 'web-link-username'
   else if (/密码/.test(message)) field = 'web-link-password'
+  else if (/令牌/.test(message)) field = 'web-link-token'
   else if (/网址|url|http|主机|端口/i.test(message)) field = 'web-link-url'
   if (!field) return false
   errors.value = [{ field, message }]
@@ -144,6 +146,7 @@ const resetForm = () => {
   webLinkSortOrder.value = ''
   webLinkUsername.value = ''
   webLinkPassword.value = ''
+  webLinkToken.value = ''
   errors.value = []
   saveError.value = ''
   baseline.value = ''
@@ -164,6 +167,7 @@ const handleTypeChange = (type: string) => {
   webLinkSortOrder.value = ''
   webLinkUsername.value = ''
   webLinkPassword.value = ''
+  webLinkToken.value = ''
   errors.value = []
 }
 
@@ -177,6 +181,8 @@ function buildWebLinkContent(): string {
   if (username) payload.username = username
   const password = webLinkPassword.value
   if (password) payload.password = password
+  const token = webLinkToken.value.trim()
+  if (token) payload.token = token
   return JSON.stringify(payload)
 }
 
@@ -297,6 +303,9 @@ const validateForm = (): boolean => {
       }
       if ([...webLinkPassword.value].length > 512) {
         errors.value.push({ field: 'web-link-password', message: '登录密码不能超过 512 个字符' })
+      }
+      if ([...webLinkToken.value.trim()].length > 512) {
+        errors.value.push({ field: 'web-link-token', message: '登录令牌不能超过 512 个字符' })
       }
       break
     }
@@ -443,6 +452,7 @@ function initializeEdit(config: ConfigItem) {
   webLinkSortOrder.value = ''
   webLinkUsername.value = ''
   webLinkPassword.value = ''
+  webLinkToken.value = ''
   if (config.type === 'keyvalue') {
     try {
       originalValueTokens = objectValueTokens(config.content)
@@ -461,6 +471,7 @@ function initializeEdit(config: ConfigItem) {
     webLinkSortOrder.value = parsed?.sort_order !== undefined && parsed?.sort_order !== null ? String(parsed.sort_order) : ''
     webLinkUsername.value = parsed?.username || ''
     webLinkPassword.value = parsed?.password || ''
+    webLinkToken.value = parsed?.token || ''
   }
 }
 
@@ -678,6 +689,23 @@ const isDirty = computed(() => formSignature() !== initialSignature.value)
                 {{ getFieldError('web-link-password') }}
               </p>
               <p class="text-xs text-muted-foreground">选填，随配置快照明文保存；导航端默认打码展示，可点击显示或复制。</p>
+            </div>
+            <div class="space-y-2">
+              <Label for="web-link-token" class="text-sm font-medium">登录令牌</Label>
+              <Input
+                id="web-link-token"
+                type="password"
+                placeholder="选填，用于 Token 登录的服务"
+                v-model="webLinkToken"
+                :aria-invalid="Boolean(getFieldError('web-link-token'))"
+                :class="getFieldError('web-link-token') ? 'border-destructive' : ''"
+                class="h-10"
+              />
+              <p v-if="getFieldError('web-link-token')" id="web-link-token-error" role="alert" class="text-sm text-destructive flex items-center gap-1">
+                <AlertCircle class="w-3 h-3" />
+                {{ getFieldError('web-link-token') }}
+              </p>
+              <p class="text-xs text-muted-foreground">选填，随配置快照明文保存；导航端展示为“令牌”并默认打码。</p>
             </div>
           </div>
           <Input

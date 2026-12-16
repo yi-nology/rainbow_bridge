@@ -42,6 +42,7 @@ type webLinkPayload struct {
 	SortOrder *int32 `json:"sort_order,omitempty"`
 	Username  string `json:"username,omitempty"`
 	Password  string `json:"password,omitempty"`
+	Token     string `json:"token,omitempty"`
 }
 
 // normalizeWebLinkContent 校验并规范化网页链接配置。
@@ -104,6 +105,10 @@ func normalizeWebLinkContent(content string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	token, err := normalizeWebLinkCredentialField(fields, "token", "令牌", 512, true)
+	if err != nil {
+		return "", err
+	}
 
 	// 关闭 HTML 转义，避免把查询参数中的 & 改写成 \u0026。
 	var buffer bytes.Buffer
@@ -115,6 +120,7 @@ func normalizeWebLinkContent(content string) (string, error) {
 		SortOrder: sortOrder,
 		Username:  username,
 		Password:  password,
+		Token:     token,
 	}); err != nil {
 		return "", err
 	}

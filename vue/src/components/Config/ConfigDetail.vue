@@ -52,6 +52,8 @@ async function copyContent() {
         <a v-if="webLinkUrl" :href="webLinkUrl" target="_blank" rel="noopener noreferrer">{{ webLinkUrl }}</a>
         <span v-else class="config-media-error">网页链接内容无效</span>
         <code v-if="webLink?.sort_order !== undefined">排序 {{ webLink.sort_order }}</code>
+        <code v-if="webLink?.username">账号 {{ webLink.username }}</code>
+        <code v-if="webLink?.password">密码 ••••••••</code>
       </div>
       <iframe v-else-if="config.type === 'richtext' && !showSource" class="config-richtext-preview" :srcdoc="config.content" sandbox="" referrerpolicy="no-referrer" :title="`${config.name} 富文本预览`" />
       <pre v-else tabindex="0">{{ config.content }}</pre>

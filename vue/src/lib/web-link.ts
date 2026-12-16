@@ -2,6 +2,8 @@ export interface WebLinkContent {
   url: string
   icon_url?: string
   sort_order?: number
+  username?: string
+  password?: string
 }
 
 export function parseWebLinkContent(content: string): WebLinkContent | null {

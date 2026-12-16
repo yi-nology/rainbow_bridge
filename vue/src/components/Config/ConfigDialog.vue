@@ -73,6 +73,8 @@ const colorValue = ref('#3B82F6')
 const webLinkUrl = ref('')
 const webLinkIconUrl = ref('')
 const webLinkSortOrder = ref('')
+const webLinkUsername = ref('')
+const webLinkPassword = ref('')
 const errors = ref<{ field: string; message: string }[]>([])
 
 const isEditing = computed(() => !!props.editingConfig)
@@ -122,6 +124,8 @@ function applyWebLinkServerError(message: string): boolean {
   let field = ''
   if (/图标/.test(message)) field = 'web-link-icon'
   else if (/排序/.test(message)) field = 'web-link-sort'
+  else if (/账号/.test(message)) field = 'web-link-username'
+  else if (/密码/.test(message)) field = 'web-link-password'
   else if (/网址|url|http|主机|端口/i.test(message)) field = 'web-link-url'
   if (!field) return false
   errors.value = [{ field, message }]
@@ -138,6 +142,8 @@ const resetForm = () => {
   webLinkUrl.value = ''
   webLinkIconUrl.value = ''
   webLinkSortOrder.value = ''
+  webLinkUsername.value = ''
+  webLinkPassword.value = ''
   errors.value = []
   saveError.value = ''
   baseline.value = ''
@@ -156,6 +162,8 @@ const handleTypeChange = (type: string) => {
   webLinkUrl.value = ''
   webLinkIconUrl.value = ''
   webLinkSortOrder.value = ''
+  webLinkUsername.value = ''
+  webLinkPassword.value = ''
   errors.value = []
 }
 
@@ -165,6 +173,10 @@ function buildWebLinkContent(): string {
   if (iconUrl) payload.icon_url = iconUrl
   const sortText = webLinkSortOrder.value.trim()
   if (sortText) payload.sort_order = Number(sortText)
+  const username = webLinkUsername.value.trim()
+  if (username) payload.username = username
+  const password = webLinkPassword.value
+  if (password) payload.password = password
   return JSON.stringify(payload)
 }
 
@@ -279,6 +291,12 @@ const validateForm = (): boolean => {
             errors.value.push({ field: 'web-link-sort', message: '排序值需在 int32 范围内' })
           }
         }
+      }
+      if ([...webLinkUsername.value.trim()].length > 256) {
+        errors.value.push({ field: 'web-link-username', message: '登录账号不能超过 256 个字符' })
+      }
+      if ([...webLinkPassword.value].length > 512) {
+        errors.value.push({ field: 'web-link-password', message: '登录密码不能超过 512 个字符' })
       }
       break
     }
@@ -423,6 +441,8 @@ function initializeEdit(config: ConfigItem) {
   webLinkUrl.value = ''
   webLinkIconUrl.value = ''
   webLinkSortOrder.value = ''
+  webLinkUsername.value = ''
+  webLinkPassword.value = ''
   if (config.type === 'keyvalue') {
     try {
       originalValueTokens = objectValueTokens(config.content)
@@ -439,6 +459,8 @@ function initializeEdit(config: ConfigItem) {
     webLinkUrl.value = parsed?.url || ''
     webLinkIconUrl.value = parsed?.icon_url || ''
     webLinkSortOrder.value = parsed?.sort_order !== undefined && parsed?.sort_order !== null ? String(parsed.sort_order) : ''
+    webLinkUsername.value = parsed?.username || ''
+    webLinkPassword.value = parsed?.password || ''
   }
 }
 
@@ -623,6 +645,39 @@ const isDirty = computed(() => formSignature() !== initialSignature.value)
                 {{ getFieldError('web-link-sort') }}
               </p>
               <p class="text-xs text-muted-foreground">整数，0 有效；留空排在已设置排序的卡片之后。</p>
+            </div>
+            <div class="space-y-2">
+              <Label for="web-link-username" class="text-sm font-medium">登录账号</Label>
+              <Input
+                id="web-link-username"
+                placeholder="选填，例如 tuxbuddy"
+                v-model="webLinkUsername"
+                :aria-invalid="Boolean(getFieldError('web-link-username'))"
+                :class="getFieldError('web-link-username') ? 'border-destructive' : ''"
+                class="h-10"
+              />
+              <p v-if="getFieldError('web-link-username')" id="web-link-username-error" role="alert" class="text-sm text-destructive flex items-center gap-1">
+                <AlertCircle class="w-3 h-3" />
+                {{ getFieldError('web-link-username') }}
+              </p>
+              <p class="text-xs text-muted-foreground">选填，供导航端展示与复制；请确认该配置的可见范围允许展示凭据。</p>
+            </div>
+            <div class="space-y-2">
+              <Label for="web-link-password" class="text-sm font-medium">登录密码</Label>
+              <Input
+                id="web-link-password"
+                type="password"
+                placeholder="选填"
+                v-model="webLinkPassword"
+                :aria-invalid="Boolean(getFieldError('web-link-password'))"
+                :class="getFieldError('web-link-password') ? 'border-destructive' : ''"
+                class="h-10"
+              />
+              <p v-if="getFieldError('web-link-password')" id="web-link-password-error" role="alert" class="text-sm text-destructive flex items-center gap-1">
+                <AlertCircle class="w-3 h-3" />
+                {{ getFieldError('web-link-password') }}
+              </p>
+              <p class="text-xs text-muted-foreground">选填，随配置快照明文保存；导航端默认打码展示，可点击显示或复制。</p>
             </div>
           </div>
           <Input

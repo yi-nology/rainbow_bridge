@@ -40,6 +40,8 @@ type webLinkPayload struct {
 	URL       string `json:"url"`
 	IconURL   string `json:"icon_url,omitempty"`
 	SortOrder *int32 `json:"sort_order,omitempty"`
+	Username  string `json:"username,omitempty"`
+	Password  string `json:"password,omitempty"`
 }
 
 // normalizeWebLinkContent 校验并规范化网页链接配置。
@@ -94,14 +96,55 @@ func normalizeWebLinkContent(content string) (string, error) {
 		sortOrder = &value
 	}
 
+	username, err := normalizeWebLinkCredentialField(fields, "username", "账号", 256, true)
+	if err != nil {
+		return "", err
+	}
+	password, err := normalizeWebLinkCredentialField(fields, "password", "密码", 512, false)
+	if err != nil {
+		return "", err
+	}
+
 	// 关闭 HTML 转义，避免把查询参数中的 & 改写成 \u0026。
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(webLinkPayload{URL: normalizedURL, IconURL: iconURL, SortOrder: sortOrder}); err != nil {
+	if err := encoder.Encode(webLinkPayload{
+		URL:       normalizedURL,
+		IconURL:   iconURL,
+		SortOrder: sortOrder,
+		Username:  username,
+		Password:  password,
+	}); err != nil {
 		return "", err
 	}
 	return strings.TrimSuffix(buffer.String(), "\n"), nil
+}
+
+// normalizeWebLinkCredentialField 校验 web_link 的可选登录凭据字段。
+// username 会去除首尾空白；password 原样保留（允许包含空格）。
+func normalizeWebLinkCredentialField(fields map[string]any, key, label string, maxRunes int, trim bool) (string, error) {
+	raw, exists := fields[key]
+	if !exists || raw == nil {
+		return "", nil
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return "", newConfigContentValidationError("%s必须为字符串", label)
+	}
+	if trim {
+		value = strings.TrimSpace(value)
+	}
+	if value == "" {
+		return "", nil
+	}
+	if hasControlCharacter(value) {
+		return "", newConfigContentValidationError("%s不能包含控制字符", label)
+	}
+	if len([]rune(value)) > maxRunes {
+		return "", newConfigContentValidationError("%s长度不能超过 %d 个字符", label, maxRunes)
+	}
+	return value, nil
 }
 
 func normalizeWebLinkURL(value, field string) (string, error) {

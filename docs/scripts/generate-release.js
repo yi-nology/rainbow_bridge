@@ -20,7 +20,8 @@ function fetchReleases() {
       path: `/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=20`,
       headers: {
         'User-Agent': 'Rainbow-Bridge-Docs-Build',
-        'Accept': 'application/vnd.github.v3+json'
+        'Accept': 'application/vnd.github.v3+json',
+        ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {})
       }
     };
 

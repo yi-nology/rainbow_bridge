@@ -50,6 +50,8 @@ jobs:
       
       - name: Generate release page
         run: node scripts/generate-release.js
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       
       - name: Build VuePress site
         run: npm run docs:build

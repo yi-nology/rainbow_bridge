@@ -114,6 +114,7 @@ func normalizeWebLinkContent(content string) (string, error) {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)
+	// #nosec G117 -- web_link 载荷显式携带可选登录凭据（产品需求：导出带登录态的链接）
 	if err := encoder.Encode(webLinkPayload{
 		URL:       normalizedURL,
 		IconURL:   iconURL,

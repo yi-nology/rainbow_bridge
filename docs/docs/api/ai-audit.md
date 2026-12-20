@@ -41,13 +41,17 @@ GET /metrics
 默认关闭；在 `config.yaml` 配置 `observability.metrics.enabled: true` 或环境变量 `RAINBOW_METRICS_ENABLED=true` 后启用，返回 Prometheus 文本格式指标（命名空间 `rainbow_bridge`），包含以下低基数领域指标族：
 
 - `rainbow_bridge_ai_workflow_runs_total` / `rainbow_bridge_ai_workflow_duration_seconds`（按 `workflow_type`、`status` 维度）
+- `rainbow_bridge_ai_workflow_reruns_total`（管理员通过 `/api/v1/ai/workflows/:run_id/rerun` 触发的恢复重跑计数）
 - `rainbow_bridge_ai_approvals_total`（人工审批决策计数）
 - `rainbow_bridge_ai_async_queue_enqueued_total`（持久化异步队列入队计数）
 - `rainbow_bridge_ai_reconcile_recovered_total`（孤儿运行收敛计数，按 `boot`/`interrupted` 维度）
 - `rainbow_bridge_ai_llm_breaker_fallbacks_total` / `rainbow_bridge_ai_llm_breaker_state`（LLM 熔断降级计数与三态状态仪表）
-- `rainbow_bridge_audit_entries_total` / `rainbow_bridge_audit_verify_valid`（防篡改审计链写入计数与最近校验结果）
-- `rainbow_bridge_sse_events_published_total`（按 `local`/`remote` 维度的 SSE 扇出计数）
+- `rainbow_bridge_audit_entries_total` / `rainbow_bridge_audit_verify_valid` / `rainbow_bridge_audit_lock_retries_total`（防篡改审计链写入计数、最近校验结果与分布式锁争抢重试计数）
+- `rainbow_bridge_sse_events_published_total` / `rainbow_bridge_sse_reconnects_total`（按 `local`/`remote` 维度的 SSE 扇出计数与 Redis 自动重连计数）
 - `rainbow_bridge_cache_twolevel_hits_total` / `rainbow_bridge_cache_twolevel_misses_total` / `rainbow_bridge_cache_twolevel_evictions_total`（两级缓存 L1/L2 命中、未命中与驱逐计数）
+- `rainbow_bridge_runtime_http_304_not_modified_total` / `rainbow_bridge_runtime_snapshot_cache_hits_total`（运行时配置 `If-None-Match` 304 命中与不可变快照热点缓存命中计数）
+- `rainbow_bridge_writelock_acquire_duration_seconds` / `rainbow_bridge_writelock_timeouts_total` / `rainbow_bridge_writelock_release_errors_total`（分布式写锁获取耗时直方图、超时计数与释放异常计数）
+- `rainbow_bridge_minio_breaker_rejects_total` / `rainbow_bridge_auth_lockouts_total`（MinIO 熔断拒绝计数与管理员登录防暴破锁定触发计数）
 
 ---
 
@@ -209,6 +213,27 @@ X-CSRF-Token: <csrf_token>
 - 若另一副本正在持有该 `run_id` 的独占执行租约，返回 HTTP `409 Conflict`（`error_type: "RUN_TAKEN"`）且不污染原运行状态。
 - 对已处于终态的工作流重复审批返回错误，避免二次触发副作用。
 
+### 治理工作流重跑恢复（续跑或指定节点重算）
+
+```http
+POST /api/v1/ai/workflows/:run_id/rerun
+Content-Type: application/json
+X-CSRF-Token: <csrf_token>
+```
+
+用于从 `failed` / `interrupted` / `cancelled` 状态续跑，或按需指定失效节点及其下游重新计算。服务端在执行前统一获取与 `WorkflowApp.Run` 相同的跨副本 `BoardRunGate` 独占租约（若其他副本正持有租约返回 HTTP `409 Conflict`、`error_type: "RUN_TAKEN"`），并将 `ai.workflow.rerun` 动作写入防篡改审计链。
+
+**请求体**：
+
+```json
+{
+  "node_ids": []
+}
+```
+
+- `node_ids` 可选：省略或空数组表示基于既有检查点继续执行剩余节点；传入节点 ID 数组时将按依赖拓扑级联重算对应节点及下游。
+- 历史 SSE 事件表 `ai_workflow_event` 由后台维护循环按 30 天窗口分批裁剪，防止长期运行表膨胀。
+
 ### 取消工作流
 
 ```http
@@ -238,7 +263,15 @@ GET /api/v1/ai/events
 Last-Event-ID: <可选上次收到的事件 ID>
 ```
 
-基于 `oekit/hertz/sse` + `oekit/pkg/sse` 提供事件推送与断线游标回放。事件内容均已通过 `logredact` 脱敏。
+基于 `oekit/hertz/sse` + `oekit/pkg/sse` 提供事件推送与断线游标回放（支持 Redis Pub/Sub 自动重连与跨副本扇出）。事件内容均已通过 `logredact` 脱敏。
+
+---
+
+## 运行时配置条件拉取与缓存优化
+
+- `GET /api/v1/runtime/config` 与 `GET /api/v1/runtime/release` 均返回确定性强 `ETag`（覆盖 `selection_mode`、`snapshot_id`、`payload_sha256` 与 `content_format`）以及 `X-Rainbow-Snapshot-Id`、`X-Rainbow-Version` 响应头。
+- 客户端轮询时可携带 `If-None-Match`（支持强/弱实体标签、逗号分隔列表与 `*`）：命中当前生效快照时返回 `304 Not Modified`（空响应体，仍保留 `ETag` 与快照头），显著降低 SDK 轮询带宽与重复校验开销。
+- 服务端对通过完整性校验的不可变版本快照维护 256 条上限 / 30 秒校验 TTL 的进程内热点缓存，每次读取仍实时核对数据库 `active_snapshot_id`、范围代次与删除标记，且版本删除时立即驱逐缓存项。
 
 ---
 

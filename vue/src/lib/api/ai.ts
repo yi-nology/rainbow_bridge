@@ -230,6 +230,13 @@ export const aiApi = {
     return res.data!
   },
 
+  async rerunWorkflow(runId: string, nodeIds?: string[]): Promise<WorkflowRunResponse> {
+    const res = await apiClient.post<WorkflowRunResponse>(`/api/v1/ai/workflows/${encodeURIComponent(runId)}/rerun`, {
+      node_ids: nodeIds && nodeIds.length > 0 ? nodeIds : undefined,
+    })
+    return res.data!
+  },
+
   async cancelWorkflow(runId: string, reason = '') {
     const res = await apiClient.post(`/api/v1/ai/workflows/${encodeURIComponent(runId)}/cancel`, { reason })
     return res.data

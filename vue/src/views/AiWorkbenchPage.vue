@@ -48,6 +48,7 @@ const activeTab = ref<'review' | 'diagnose' | 'agent'>('review')
 const loading = ref(false)
 const submitting = ref(false)
 const approving = ref(false)
+const rerunning = ref(false)
 const sseConnected = ref(false)
 
 const engineStatus = ref<AiEngineStatus | null>(null)
@@ -86,6 +87,81 @@ const agentPrompt = ref('检查 default/default 配置风险')
 const agentHistory = ref<Array<{ role: 'user' | 'assistant'; text: string; meta?: AgentSessionResponse }>>([])
 
 let eventSource: EventSource | null = null
+let runPollTimer: ReturnType<typeof setInterval> | null = null
+let runPollDeadline = 0
+const runPolling = ref(false)
+
+const TERMINAL_OR_PAUSED_STATUSES = new Set([
+  'waiting_approval',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'interrupted',
+])
+
+function isInFlightStatus(status?: string) {
+  return status === 'queued' || status === 'running'
+}
+
+function stopRunPolling() {
+  if (runPollTimer !== null) {
+    clearInterval(runPollTimer)
+    runPollTimer = null
+  }
+  runPollDeadline = 0
+  runPolling.value = false
+}
+
+function startRunPolling(runId: string) {
+  stopRunPolling()
+  runPolling.value = true
+  runPollDeadline = Date.now() + 30_000
+  runPollTimer = setInterval(async () => {
+    if (selectedRunId.value !== runId || Date.now() > runPollDeadline) {
+      stopRunPolling()
+      return
+    }
+    try {
+      const [wfList, detail] = await Promise.all([
+        aiApi.listWorkflows(30).catch(() => ({ items: [] as WorkflowRunMeta[] })),
+        aiApi.getWorkflow(runId),
+      ])
+      runs.value = wfList.items || []
+      selectedDetail.value = detail
+      const idx = runs.value.findIndex(r => r.run_id === runId)
+      if (idx >= 0) {
+        runs.value[idx] = { ...runs.value[idx], ...detail.meta }
+      } else if (detail.meta?.run_id) {
+        runs.value = [detail.meta, ...runs.value]
+      }
+      const currentStatus = detail.meta?.status || detail.snapshot?.status
+      if (!isInFlightStatus(currentStatus)) {
+        stopRunPolling()
+        if (currentStatus === 'waiting_approval') {
+          const aiNode = detail.outputs?.ai_review || detail.outputs?.diagnose
+          const report = aiNode?.report as WorkflowRunResponse['report'] | undefined
+          latestResult.value = {
+            run_id: runId,
+            workflow_type: detail.meta.workflow_type,
+            status: currentStatus,
+            risk_level: detail.meta.risk_level,
+            summary: detail.meta.summary,
+            report,
+            pending_node: detail.meta.pending_node,
+            pending_prompt: detail.meta.pending_prompt,
+          }
+          toast.info(`异步工作流 ${runId} 已完成审阅，等待人工审批`)
+        } else if (currentStatus === 'succeeded') {
+          toast.success(`异步工作流 ${runId} 已执行完成`)
+        } else if (currentStatus === 'failed') {
+          toast.error(`异步工作流 ${runId} 执行失败`)
+        }
+      }
+    } catch {
+      // Transient network hiccup during polling; next tick or deadline handles it.
+    }
+  }, 1500)
+}
 
 const availablePipelines = computed(() => {
   const envObj = environments.value.find(e => e.key === reviewEnv.value)
@@ -184,26 +260,32 @@ async function selectRun(runId: string) {
     selectedDetail.value = await aiApi.getWorkflow(runId)
     const aiNode = selectedDetail.value.outputs?.ai_review || selectedDetail.value.outputs?.diagnose
     const report = aiNode?.report as WorkflowRunResponse['report'] | undefined
-    if (selectedDetail.value.meta.status === 'waiting_approval') {
+    const status = selectedDetail.value.meta.status
+    if (status === 'waiting_approval') {
       latestResult.value = {
         run_id: runId,
         workflow_type: selectedDetail.value.meta.workflow_type,
-        status: selectedDetail.value.meta.status,
+        status,
         risk_level: selectedDetail.value.meta.risk_level,
         summary: selectedDetail.value.meta.summary,
         report,
         pending_node: selectedDetail.value.meta.pending_node,
         pending_prompt: selectedDetail.value.meta.pending_prompt,
       }
-    } else if (report) {
+    } else if (report || isInFlightStatus(status) || TERMINAL_OR_PAUSED_STATUSES.has(status)) {
       latestResult.value = {
         run_id: runId,
         workflow_type: selectedDetail.value.meta.workflow_type,
-        status: selectedDetail.value.meta.status,
+        status,
         risk_level: selectedDetail.value.meta.risk_level,
         summary: selectedDetail.value.meta.summary,
         report,
       }
+    }
+    if (isInFlightStatus(status)) {
+      startRunPolling(runId)
+    } else {
+      stopRunPolling()
     }
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '加载工作流详情失败')
@@ -247,7 +329,8 @@ async function submitReview() {
       })
       selectedRunId.value = enq.run_id
       await loadWorkspace()
-      toast.success(`已异步入队工作流 ${enq.run_id}（任务 ${enq.task_id}）`)
+      startRunPolling(enq.run_id)
+      toast.success(`已异步入队工作流 ${enq.run_id}（任务 ${enq.task_id}），正在自动跟踪进度`)
       return
     }
 
@@ -337,6 +420,21 @@ async function cancelAgentSession() {
   }
 }
 
+async function submitRerun(runId: string) {
+  if (!runId) return
+  rerunning.value = true
+  try {
+    const res = await aiApi.rerunWorkflow(runId)
+    latestResult.value = res
+    toast.success(`工作流 ${runId} 已重跑收敛（${statusLabel(res.status)}）`)
+    await refreshRunsAndSelect(runId)
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '重跑工作流失败')
+  } finally {
+    rerunning.value = false
+  }
+}
+
 async function refreshRunsAndSelect(runId: string) {
   const wfList = await aiApi.listWorkflows(30).catch(() => ({ items: [] as WorkflowRunMeta[] }))
   runs.value = wfList.items || []
@@ -369,6 +467,9 @@ function connectSSE() {
           void aiApi.listWorkflows(30).then(res => {
             runs.value = res.items || []
           })
+          if (parsed.run_id === selectedRunId.value) {
+            void selectRun(parsed.run_id)
+          }
         }
       } catch {
         // ignore malformed frames
@@ -385,6 +486,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopRunPolling()
   eventSource?.close()
   eventSource = null
 })
@@ -685,6 +787,14 @@ onBeforeUnmount(() => {
                 </AlertDescription>
               </Alert>
 
+              <Alert v-if="latestResult.status === 'queued' || latestResult.status === 'running'" class="border-sky-500/40 bg-sky-500/5">
+                <Activity :size="16" class="text-sky-600" />
+                <AlertTitle>{{ latestResult.status === 'queued' ? '工作流已进入持久化队列' : '工作流正在跨副本执行' }}</AlertTitle>
+                <AlertDescription>
+                  {{ runPolling ? '每 1.5 秒自动同步检查点与执行进度，收敛后自动刷新。' : '点击刷新可获取最新执行状态。' }}
+                </AlertDescription>
+              </Alert>
+
               <p class="text-sm">{{ latestResult.summary }}</p>
 
               <div v-if="latestResult.applied_result" class="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">
@@ -756,8 +866,17 @@ onBeforeUnmount(() => {
           </section>
 
           <section v-if="selectedDetail" class="spectrum-panel">
-            <div class="spectrum-panel-header">
+            <div class="spectrum-panel-header flex items-center justify-between gap-2">
               <h2 class="text-sm font-semibold">检查点与续跑计划</h2>
+              <Button
+                v-if="selectedDetail.meta.status === 'failed' || selectedDetail.meta.status === 'interrupted' || selectedDetail.meta.status === 'cancelled'"
+                variant="outline"
+                size="sm"
+                :loading="rerunning"
+                @click="submitRerun(selectedDetail.run_id)"
+              >
+                <RefreshCw :size="13" class="mr-1" />重跑恢复
+              </Button>
             </div>
             <div class="spectrum-panel-content space-y-3 text-xs">
               <div class="flex items-center justify-between">

@@ -145,6 +145,27 @@ onMounted(() => {
           <Badge variant="secondary">
             OpenTelemetry 追踪：{{ platformHealth.tracing_enabled ? '已开启' : '默认关闭' }}
           </Badge>
+          <Badge v-if="platformHealth.ai?.event_bus_mode" variant="outline">
+            SSE 广播：{{ platformHealth.ai.event_bus_mode }}
+          </Badge>
+          <Badge
+            v-if="platformHealth.ai?.queue_backend && platformHealth.ai.queue_backend !== 'disabled'"
+            :variant="(platformHealth.ai.queue_dead_letter || 0) > 0 ? 'destructive' : 'outline'"
+          >
+            队列：待领 {{ platformHealth.ai.queue_pending || 0 }} · 运行 {{ platformHealth.ai.queue_running || 0 }}
+            <template v-if="(platformHealth.ai.queue_dead_letter || 0) > 0"> · 死信 {{ platformHealth.ai.queue_dead_letter }}</template>
+          </Badge>
+          <Badge
+            v-if="platformHealth.ai?.breaker_state"
+            :variant="platformHealth.ai.breaker_state === 'closed' ? 'outline' : 'secondary'"
+            :class="platformHealth.ai.breaker_state === 'closed' ? '' : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'"
+          >
+            LLM 熔断：{{ platformHealth.ai.breaker_state }}
+            <template v-if="(platformHealth.ai.breaker_fallbacks || 0) > 0">（降级 {{ platformHealth.ai.breaker_fallbacks }} 次）</template>
+          </Badge>
+          <Badge v-if="platformHealth.ai?.replica_id" variant="outline">
+            副本：<code>{{ platformHealth.ai.replica_id }}</code>
+          </Badge>
           <span class="text-muted-foreground">BasePath：<code>{{ platformHealth.base_path || '/' }}</code></span>
         </div>
       </section>

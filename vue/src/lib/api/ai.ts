@@ -4,14 +4,33 @@ export interface AiEngineStatus {
   enabled: boolean
   llm_configured: boolean
   model: string
+  replica_id?: string
+  shared_storage?: boolean
+  event_bus_mode?: string
+  control_backend?: string
   workflow_backend: string
   agent_backend: string
   queue_workers: number
+  queue_backend?: string
+  queue_pending?: number
+  queue_running?: number
+  queue_dead_letter?: number
+  breaker_state?: 'closed' | 'open' | 'half-open' | string
+  breaker_fallbacks?: number
+  ssrf_guard_enabled?: boolean
   allow_draft_apply: boolean
   workflows: string[]
   tools: string[]
   kernel_version: string
   active_runs: number
+}
+
+export interface AsyncWorkflowResponse {
+  task_id: string
+  run_id: string
+  workflow_type: string
+  status: string
+  replica_id?: string
 }
 
 export interface ConfigDraftPatch {
@@ -167,6 +186,21 @@ export const aiApi = {
     patches?: ConfigDraftPatch[]
   }): Promise<WorkflowRunResponse> {
     const res = await apiClient.post<WorkflowRunResponse>('/api/v1/ai/workflows/review', payload)
+    return res.data!
+  },
+
+  async startAsyncWorkflow(payload: {
+    workflow_type: 'release_review' | 'drift_diagnosis'
+    environment_key: string
+    pipeline_key: string
+    base_environment_key?: string
+    base_pipeline_key?: string
+    base_version?: string
+    target_version?: string
+    apply_on_approve?: boolean
+    patches?: ConfigDraftPatch[]
+  }): Promise<AsyncWorkflowResponse> {
+    const res = await apiClient.post<AsyncWorkflowResponse>('/api/v1/ai/workflows/async', payload)
     return res.data!
   },
 

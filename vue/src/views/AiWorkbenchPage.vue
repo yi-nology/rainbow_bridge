@@ -64,6 +64,7 @@ const liveEvents = ref<LiveSseItem[]>([])
 const reviewEnv = ref('default')
 const reviewPipeline = ref('default')
 const reviewApplyOnApprove = ref(true)
+const reviewAsyncQueue = ref(false)
 const reviewBaseVersion = ref('')
 const reviewTargetVersion = ref('')
 const patches = ref<ConfigDraftPatch[]>([
@@ -115,6 +116,8 @@ function riskBadgeClass(risk?: string) {
 
 function statusLabel(status?: string) {
   switch (status) {
+    case 'queued':
+      return '队列待执行'
     case 'waiting_approval':
       return '待人工审批'
     case 'running':
@@ -228,14 +231,27 @@ async function submitReview() {
         remark: p.remark || '',
       }))
 
-    const res = await aiApi.startReview({
+    const payload = {
       environment_key: reviewEnv.value,
       pipeline_key: reviewPipeline.value,
       base_version: reviewBaseVersion.value.trim() || undefined,
       target_version: reviewTargetVersion.value.trim() || undefined,
       apply_on_approve: reviewApplyOnApprove.value && validPatches.length > 0,
       patches: validPatches,
-    })
+    }
+
+    if (reviewAsyncQueue.value && engineStatus.value?.queue_backend === 'sqlqueue-worker-pool') {
+      const enq = await aiApi.startAsyncWorkflow({
+        workflow_type: 'release_review',
+        ...payload,
+      })
+      selectedRunId.value = enq.run_id
+      await loadWorkspace()
+      toast.success(`已异步入队工作流 ${enq.run_id}（任务 ${enq.task_id}）`)
+      return
+    }
+
+    const res = await aiApi.startReview(payload)
     latestResult.value = res
     selectedRunId.value = res.run_id
     approvalNote.value = ''
@@ -405,8 +421,22 @@ onBeforeUnmount(() => {
               <Bot :size="13" />
               {{ engineStatus.llm_configured ? `LLM: ${engineStatus.model}` : '离线确定性规则引擎' }}
             </Badge>
+            <Badge
+              v-if="engineStatus.breaker_state && engineStatus.breaker_state !== 'closed'"
+              variant="outline"
+              class="border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+            >
+              熔断器: {{ engineStatus.breaker_state }}
+            </Badge>
+            <span v-if="engineStatus.replica_id" class="text-xs text-muted-foreground">
+              副本：<code>{{ engineStatus.replica_id }}</code>
+              <template v-if="engineStatus.event_bus_mode"> · 广播：{{ engineStatus.event_bus_mode }}</template>
+            </span>
             <span class="text-xs text-muted-foreground">
               工作流引擎：<code>{{ engineStatus.workflow_backend }}</code>
+            </span>
+            <span v-if="engineStatus.queue_backend && engineStatus.queue_backend !== 'disabled'" class="text-xs text-muted-foreground">
+              持久化队列：{{ engineStatus.queue_workers }} Worker（待领 {{ engineStatus.queue_pending || 0 }}）
             </span>
             <span class="text-xs text-muted-foreground">
               托管工具：{{ engineStatus.tools?.length || 0 }} 项
@@ -503,12 +533,21 @@ onBeforeUnmount(() => {
                   </div>
 
                   <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
-                      <input v-model="reviewApplyOnApprove" type="checkbox" class="rounded border-input" />
-                      审批通过后自动写入编辑区草稿（需人工审批闸放行）
-                    </label>
+                    <div class="flex flex-wrap items-center gap-4">
+                      <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+                        <input v-model="reviewApplyOnApprove" type="checkbox" class="rounded border-input" />
+                        审批通过后自动写入编辑区草稿（需人工审批闸放行）
+                      </label>
+                      <label
+                        v-if="engineStatus?.queue_backend === 'sqlqueue-worker-pool'"
+                        class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
+                      >
+                        <input v-model="reviewAsyncQueue" type="checkbox" class="rounded border-input" />
+                        跨副本异步队列执行
+                      </label>
+                    </div>
                     <Button :loading="submitting" @click="submitReview">
-                      <Play :size="15" class="mr-1.5" />启动确定性审阅工作流
+                      <Play :size="15" class="mr-1.5" />{{ reviewAsyncQueue ? '异步入队审阅工作流' : '启动确定性审阅工作流' }}
                     </Button>
                   </div>
                 </TabsContent>

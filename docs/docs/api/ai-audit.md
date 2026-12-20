@@ -38,7 +38,16 @@ GET /healthz
 GET /metrics
 ```
 
-默认关闭；在 `config.yaml` 配置 `observability.metrics.enabled: true` 或环境变量 `RAINBOW_METRICS_ENABLED=true` 后启用，返回 Prometheus 文本格式指标（命名空间 `rainbow_bridge`）。
+默认关闭；在 `config.yaml` 配置 `observability.metrics.enabled: true` 或环境变量 `RAINBOW_METRICS_ENABLED=true` 后启用，返回 Prometheus 文本格式指标（命名空间 `rainbow_bridge`），包含以下低基数领域指标族：
+
+- `rainbow_bridge_ai_workflow_runs_total` / `rainbow_bridge_ai_workflow_duration_seconds`（按 `workflow_type`、`status` 维度）
+- `rainbow_bridge_ai_approvals_total`（人工审批决策计数）
+- `rainbow_bridge_ai_async_queue_enqueued_total`（持久化异步队列入队计数）
+- `rainbow_bridge_ai_reconcile_recovered_total`（孤儿运行收敛计数，按 `boot`/`interrupted` 维度）
+- `rainbow_bridge_ai_llm_breaker_fallbacks_total` / `rainbow_bridge_ai_llm_breaker_state`（LLM 熔断降级计数与三态状态仪表）
+- `rainbow_bridge_audit_entries_total` / `rainbow_bridge_audit_verify_valid`（防篡改审计链写入计数与最近校验结果）
+- `rainbow_bridge_sse_events_published_total`（按 `local`/`remote` 维度的 SSE 扇出计数）
+- `rainbow_bridge_cache_twolevel_hits_total` / `rainbow_bridge_cache_twolevel_misses_total` / `rainbow_bridge_cache_twolevel_evictions_total`（两级缓存 L1/L2 命中、未命中与驱逐计数）
 
 ---
 
@@ -57,9 +66,18 @@ GET /api/v1/ai/status
 | `enabled` | bool | 是否启用 AI 编排引擎（`ai.enabled`） |
 | `llm_configured` | bool | 是否配置了外部 OpenAI 兼容模型；为 `false` 时自动降级为离线确定性规则审阅 |
 | `model` | string | 当前生效的模型标识或 `deterministic-rules` |
+| `replica_id` | string | 当前实例副本唯一标识（用于跨副本所有权租约、SSE 去重与队列归属） |
+| `shared_storage` | bool | 是否启用 GORM 跨副本共享检查点、副作用与任务板存储 |
+| `event_bus_mode` | string | 跨副本 SSE 事件广播模式（`redis-pubsub`、`pg-listen-notify`、`in-memory-cluster` 或 `local-only`） |
+| `control_backend` | string | 控制面存储后端（`gorm-cas` 或 `memory`） |
 | `workflow_backend` | string | 工作流后端状态摘要 |
 | `agent_backend` | string | Agent 会话运行时后端 |
 | `queue_workers` | int | 队列工作协程数 |
+| `queue_backend` | string | 持久化异步队列后端（`sqlqueue-worker-pool` 或 `disabled`） |
+| `queue_pending` / `queue_running` / `queue_dead_letter` | int64 | 异步队列当前待领取 / 执行中 / 死信任务数 |
+| `breaker_state` | string | LLM 三态熔断器状态（`closed` / `open` / `half-open`） |
+| `breaker_fallbacks` | uint64 | 因熔断打开触发规则引擎兜底的累计次数 |
+| `ssrf_guard_enabled` | bool | 是否已启用 `oekit/pkg/urlguard` 出站 SSRF 防护拨号器 |
 | `allow_draft_apply` | bool | 是否允许审批通过后写入编辑区草稿（`ai.allow_draft_apply`） |
 | `workflows` | string[] | 已注册工作流列表（`release_review`、`drift_diagnosis`） |
 | `tools` | string[] | 已注册受管工具列表 |
@@ -100,6 +118,44 @@ X-CSRF-Token: <csrf_token>
 - `environment_key`、`pipeline_key` 必填；`base_version`、`target_version`、`patches` 可选。
 - 未传 `patches` 时，自动对比同范围内基准与目标版本（或当前生效版本与最新候选版本）的差异项。
 - 所有待审阅内容在送入 LLM 前均经 `oagentkit/guardx/fence` 隔离防提示注入，并经 `logredact` 脱敏。
+
+### 异步入队执行工作流（跨副本持久化队列）
+
+```http
+POST /api/v1/ai/workflows/async
+Content-Type: application/json
+X-CSRF-Token: <csrf_token>
+```
+
+将 `release_review` 或 `drift_diagnosis` 工作流持久化入队（`oagentkit/queue/sqlqueue` + `worker.Pool`），立即返回 HTTP `202 Accepted`；任意存活副本的工作协程均可原子领取执行，若执行节点失联则经数据库时钟心跳超时自动复位重领（超过重试上限转入 `dead_letter`）。
+
+**请求体**：
+
+```json
+{
+  "workflow_type": "release_review",
+  "environment_key": "prod",
+  "pipeline_key": "web",
+  "apply_on_approve": false,
+  "patches": []
+}
+```
+
+**响应示例（HTTP 202）**：
+
+```json
+{
+  "code": 202,
+  "msg": "OK",
+  "data": {
+    "task_id": "task-1797754903-8da97ff263b4",
+    "run_id": "rev-1797754903-64321b7f7433",
+    "workflow_type": "release_review",
+    "status": "queued",
+    "replica_id": "pod-a-1a2b3c4d"
+  }
+}
+```
 
 ### 启动跨环境/跨版本漂移诊断工作流
 
@@ -149,7 +205,8 @@ X-CSRF-Token: <csrf_token>
 ```
 
 - `token` 可省略：省略时服务端自动读取该运行挂起的 `pending_token`。
-- `approved: true` 时恢复工作流并继续 `apply_draft` 节点（经 `sideeffect` 幂等去重）；`approved: false` 时不修改任何配置并正常收口。
+- `approved: true` 时恢复工作流并继续 `apply_draft` 节点（经共享数据库 `sideeffect` 幂等闸去重）；`approved: false` 时不修改任何配置并正常收口。
+- 若另一副本正在持有该 `run_id` 的独占执行租约，返回 HTTP `409 Conflict`（`error_type: "RUN_TAKEN"`）且不污染原运行状态。
 - 对已处于终态的工作流重复审批返回错误，避免二次触发副作用。
 
 ### 取消工作流
@@ -242,6 +299,9 @@ GET /api/v1/audit/health
 | `ai.enabled` | `RAINBOW_AI_ENABLED` | `false` | 是否启用 AI 编排与工作流引擎 |
 | `ai.db_path` | `RAINBOW_AI_DB_PATH` | `data/agent_runtime.db` | Agent/工作流检查点 SQLite 路径 |
 | `ai.allow_draft_apply` | `RAINBOW_AI_ALLOW_DRAFT_APPLY` | `false` | 审批通过后是否允许写入编辑区草稿 |
+| `ai.allow_private_llm` | `RAINBOW_AI_ALLOW_PRIVATE_LLM` | `false` | 是否允许 `ai.llm.base_url` 指向私网/回环地址（默认受 `urlguard` SSRF 防护拦截） |
+| `ai.breaker_consecutive_failures` | `RAINBOW_AI_BREAKER_CONSECUTIVE_FAILURES` | `3` | LLM 熔断器触发打开所需连续失败次数 |
+| `ai.breaker_cooldown` | `RAINBOW_AI_BREAKER_COOLDOWN` | `30s` | LLM 熔断器冷却期，冷却期满后放行半开探测 |
 | `ai.llm.base_url` | `RAINBOW_AI_LLM_BASE_URL` | `""` | OpenAI 兼容 API Base URL |
 | `ai.llm.api_key` | `RAINBOW_AI_LLM_API_KEY` | `""` | API 密钥（日志与响应自动脱敏） |
 | `ai.llm.model` | `RAINBOW_AI_LLM_MODEL` | `gpt-4o-mini` | 模型名称 |

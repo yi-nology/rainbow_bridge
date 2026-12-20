@@ -1,0 +1,172 @@
+package observability
+
+import (
+	"sync"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+// DomainMetrics holds Rainbow Bridge's low-cardinality Prometheus metrics covering
+// distributed workflows, approvals, LLM circuit breaker fallbacks, two-level cache,
+// tamper-evident audit ledger, orphan reconciliation, and cross-replica SSE fan-out.
+type DomainMetrics struct {
+	WorkflowRunsTotal      *prometheus.CounterVec
+	WorkflowDurationSec    *prometheus.HistogramVec
+	ApprovalsTotal         *prometheus.CounterVec
+	AsyncQueueEnqueued     prometheus.Counter
+	ReconcileRecovered     *prometheus.CounterVec
+	LLMBreakerFallbacks    prometheus.Counter
+	LLMBreakerState        *prometheus.GaugeVec
+	AuditEntriesTotal      prometheus.Counter
+	AuditVerifyValid       prometheus.Gauge
+	SSEEventsPublished     *prometheus.CounterVec
+	CacheTwoLevelHits      *prometheus.CounterVec
+	CacheTwoLevelMisses    prometheus.Counter
+	CacheTwoLevelEvictions prometheus.Counter
+}
+
+// NewDomainMetrics constructs and registers all domain metrics onto reg.
+// When reg is nil, metrics are registered onto prometheus.DefaultRegisterer so
+// oekit/hertz/metrics.MetricsHandler() automatically exposes them at /metrics.
+func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
+	if reg == nil {
+		reg = prometheus.DefaultRegisterer
+	}
+	m := &DomainMetrics{
+		WorkflowRunsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "ai",
+			Name:      "workflow_runs_total",
+			Help:      "Total AI workflow runs by workflow type and terminal/pause status.",
+		}, []string{"workflow_type", "status"}),
+		WorkflowDurationSec: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "ai",
+			Name:      "workflow_duration_seconds",
+			Help:      "End-to-end AI workflow execution latency in seconds.",
+			Buckets:   []float64{0.01, 0.05, 0.1, 0.5, 1, 2.5, 5, 15, 30},
+		}, []string{"workflow_type", "status"}),
+		ApprovalsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "ai",
+			Name:      "approvals_total",
+			Help:      "Total human-in-the-loop workflow approval decisions.",
+		}, []string{"decision"}),
+		AsyncQueueEnqueued: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "ai",
+			Name:      "async_queue_enqueued_total",
+			Help:      "Total durable async workflow tasks enqueued into sqlqueue.",
+		}),
+		ReconcileRecovered: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "ai",
+			Name:      "reconcile_recovered_total",
+			Help:      "Total stalled/orphaned workflows converged by kernel reconciler.",
+		}, []string{"path"}),
+		LLMBreakerFallbacks: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "ai",
+			Name:      "llm_breaker_fallbacks_total",
+			Help:      "Total LLM requests short-circuited by the circuit breaker into deterministic rule fallback.",
+		}),
+		LLMBreakerState: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "ai",
+			Name:      "llm_breaker_state",
+			Help:      "Current LLM circuit breaker state (1 for active state, 0 otherwise).",
+		}, []string{"state"}),
+		AuditEntriesTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "audit",
+			Name:      "entries_total",
+			Help:      "Total tamper-evident SHA-256 audit chain entries appended.",
+		}),
+		AuditVerifyValid: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "audit",
+			Name:      "verify_valid",
+			Help:      "Result of the latest cryptographic audit chain verification (1=valid, 0=tampered).",
+		}),
+		SSEEventsPublished: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "sse",
+			Name:      "events_published_total",
+			Help:      "Total SSE events published locally or received from peer replicas.",
+		}, []string{"source"}),
+		CacheTwoLevelHits: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "cache",
+			Name:      "twolevel_hits_total",
+			Help:      "Total two-level config cache hits by cache tier (l1 or l2).",
+		}, []string{"level"}),
+		CacheTwoLevelMisses: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "cache",
+			Name:      "twolevel_misses_total",
+			Help:      "Total two-level config cache misses.",
+		}),
+		CacheTwoLevelEvictions: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "cache",
+			Name:      "twolevel_evictions_total",
+			Help:      "Total local L1 cache evictions triggered by writes or cross-replica Pub/Sub broadcasts.",
+		}),
+	}
+
+	reg.MustRegister(
+		m.WorkflowRunsTotal,
+		m.WorkflowDurationSec,
+		m.ApprovalsTotal,
+		m.AsyncQueueEnqueued,
+		m.ReconcileRecovered,
+		m.LLMBreakerFallbacks,
+		m.LLMBreakerState,
+		m.AuditEntriesTotal,
+		m.AuditVerifyValid,
+		m.SSEEventsPublished,
+		m.CacheTwoLevelHits,
+		m.CacheTwoLevelMisses,
+		m.CacheTwoLevelEvictions,
+	)
+	m.SetLLMBreakerState("closed")
+	m.AuditVerifyValid.Set(1)
+	return m
+}
+
+// SetLLMBreakerState updates the one-hot gauge across closed/open/half-open.
+func (m *DomainMetrics) SetLLMBreakerState(state string) {
+	if m == nil || m.LLMBreakerState == nil {
+		return
+	}
+	for _, s := range []string{"closed", "open", "half-open"} {
+		if s == state {
+			m.LLMBreakerState.WithLabelValues(s).Set(1)
+		} else {
+			m.LLMBreakerState.WithLabelValues(s).Set(0)
+		}
+	}
+}
+
+// RecordWorkflowRun records workflow run count and duration.
+func (m *DomainMetrics) RecordWorkflowRun(wfType, status string, durationSec float64) {
+	if m == nil {
+		return
+	}
+	m.WorkflowRunsTotal.WithLabelValues(wfType, status).Inc()
+	m.WorkflowDurationSec.WithLabelValues(wfType, status).Observe(durationSec)
+}
+
+var (
+	defaultDomainMetricsOnce sync.Once
+	defaultDomainMetrics     *DomainMetrics
+)
+
+// Default returns the process-wide singleton DomainMetrics registered on
+// prometheus.DefaultRegisterer (automatically included in /metrics).
+func Default() *DomainMetrics {
+	defaultDomainMetricsOnce.Do(func() {
+		defaultDomainMetrics = NewDomainMetrics(prometheus.DefaultRegisterer)
+	})
+	return defaultDomainMetrics
+}

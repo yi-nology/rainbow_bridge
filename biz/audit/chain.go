@@ -16,6 +16,7 @@ import (
 	"github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/timex"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	"github.com/yi-nology/rainbow_bridge/pkg/logging"
 	"gorm.io/gorm"
 )
@@ -163,6 +164,7 @@ func (l *Ledger) Record(ctx context.Context, input EntryInput) (*model.AuditChai
 	if txErr != nil {
 		return nil, errors.Wrap(txErr, "append audit chain entry", "action", action)
 	}
+	observability.Default().AuditEntriesTotal.Inc()
 
 	if l.logger != nil {
 		l.logger.Log(obsaudit.Action(action),
@@ -255,6 +257,11 @@ func (l *Ledger) Verify(ctx context.Context) (VerifyReport, error) {
 	report.Valid = res.OK
 	report.Checked = res.Checked
 	report.Reason = res.Reason
+	if res.OK {
+		observability.Default().AuditVerifyValid.Set(1)
+	} else {
+		observability.Default().AuditVerifyValid.Set(0)
+	}
 	if !res.OK {
 		report.BrokenID = res.FirstBrokenID
 		for _, row := range rows {

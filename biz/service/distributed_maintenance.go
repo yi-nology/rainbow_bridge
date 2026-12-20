@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 func (s *Service) CheckDistributedMaintenance(ctx context.Context, allowChecking bool) (bool, error) {
@@ -12,6 +13,11 @@ func (s *Service) CheckDistributedMaintenance(ctx context.Context, allowChecking
 	return s.control.Check(ctx, allowChecking)
 }
 func (s *Service) CloseDistributedControl() {
+	if s.authLockout != nil {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		s.authLockout.Close(closeCtx)
+		cancel()
+	}
 	s.control.Close()
 	if s.authRepository != nil {
 		if db, e := s.authRepository.DB(); e == nil {

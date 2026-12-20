@@ -20,7 +20,7 @@ func (s *Service) authenticationDB() *gorm.DB {
 
 // NewAuthenticationService does not open or migrate a business database.
 func NewAuthenticationService(ctx context.Context, cfg *config.Config) (*Service, error) {
-	s := &Service{logic: NewLogic(nil, nil), config: cfg, basePath: cfg.Server.BasePath, loginRate: newAuthRateLimiter(nil), passwordOps: newAuthComputeLimiter(authPasswordConcurrent)}
+	s := &Service{logic: NewLogic(nil, nil), config: cfg, basePath: cfg.Server.BasePath, loginRate: newAuthRateLimiter(nil), passwordOps: newAuthComputeLimiter(authPasswordConcurrent), authLockout: newLocalAuthLockout()}
 	if err := s.OpenAuthenticationRepository(ctx); err != nil {
 		return nil, err
 	}

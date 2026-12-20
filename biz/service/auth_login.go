@@ -100,6 +100,9 @@ func (s *Service) Login(ctx context.Context, input AuthLoginInput) (*AuthLoginRe
 	if allowed, retryAfter := s.loginLimiter().allow(input.ClientIP); !allowed {
 		return nil, authRateLimitedError(retryAfter)
 	}
+	if locked, remain := s.checkAuthLockout(ctx, input.ClientIP); locked {
+		return nil, authRateLimitedError(remain)
+	}
 	if !s.passwordLimiter().tryAcquire() {
 		return nil, authBusyError()
 	}
@@ -115,6 +118,9 @@ func (s *Service) Login(ctx context.Context, input AuthLoginInput) (*AuthLoginRe
 		}
 		// 未知账号也执行固定虚拟校验,避免明显的快速返回差异
 		_, _ = verifyAdminPassword(authVirtualHashOnce(), password)
+		if locked, remain := s.recordAuthFailure(ctx, input.ClientIP); locked {
+			return nil, authRateLimitedError(remain)
+		}
 		return nil, authInvalidCredentialsError()
 	}
 	ok, verifyErr := verifyAdminPassword(user.PasswordHash, password)
@@ -123,8 +129,12 @@ func (s *Service) Login(ctx context.Context, input AuthLoginInput) (*AuthLoginRe
 	}
 	if !ok || user.Disabled || user.Role != model.AuthRoleAdmin {
 		// 账号不存在、密码错误、停用账号统一返回同一结果
+		if locked, remain := s.recordAuthFailure(ctx, input.ClientIP); locked {
+			return nil, authRateLimitedError(remain)
+		}
 		return nil, authInvalidCredentialsError()
 	}
+	s.resetAuthLockout(ctx, input.ClientIP)
 
 	if hook := authLoginPauseHookForTest; hook != nil {
 		hook()

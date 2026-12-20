@@ -57,31 +57,35 @@ type FileUploadInput struct {
 
 // Service orchestrates config and asset operations using Logic.
 type Service struct {
-	authRepository  *gorm.DB
-	control         *maintcontrol.Guard
-	controlErr      error
-	logic           *Logic
-	basePath        string
-	config          *config.Config
-	redisClient     *redis.Client
-	auth            *AuthSettings
-	clock           func() time.Time
-	loginRate       *authRateLimiter
-	passwordOps     *authComputeLimiter
-	backup          *backup.Manager
-	auditLedger     *audit.Ledger
-	producerVersion string
-	producerCommit  string
+	authRepository   *gorm.DB
+	control          *maintcontrol.Guard
+	controlErr       error
+	logic            *Logic
+	basePath         string
+	config           *config.Config
+	redisClient      *redis.Client
+	auth             *AuthSettings
+	clock            func() time.Time
+	loginRate        *authRateLimiter
+	passwordOps      *authComputeLimiter
+	authLockout      authLockoutBackend
+	runtimeSnapshots *releaseSnapshotCache
+	backup           *backup.Manager
+	auditLedger      *audit.Ledger
+	producerVersion  string
+	producerCommit   string
 }
 
 func NewService(db *gorm.DB, redisClient *redis.Client, basePath string, cfg *config.Config) *Service {
 	s := &Service{
-		logic:       NewLogic(db, redisClient),
-		basePath:    sanitizeServiceBasePath(basePath),
-		config:      cfg,
-		redisClient: redisClient,
-		loginRate:   newAuthRateLimiter(nil),
-		passwordOps: newAuthComputeLimiter(authPasswordConcurrent),
+		logic:            NewLogic(db, redisClient),
+		basePath:         sanitizeServiceBasePath(basePath),
+		config:           cfg,
+		redisClient:      redisClient,
+		loginRate:        newAuthRateLimiter(nil),
+		passwordOps:      newAuthComputeLimiter(authPasswordConcurrent),
+		authLockout:      newRedisAuthLockout(redisClient),
+		runtimeSnapshots: newReleaseSnapshotCache(releaseSnapshotCacheMaxEntries, releaseSnapshotCacheTTL),
 	}
 	s.control, s.controlErr = maintcontrol.New(cfg)
 	s.logic.assetReferences = assetReferencePolicy{basePath: s.basePath, originAllowed: s.OriginAllowed}

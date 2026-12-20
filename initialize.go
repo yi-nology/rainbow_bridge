@@ -410,6 +410,7 @@ func InitializeWithConfig(cfg *appconfig.Config, buildConfig BuildConfig, backup
 	)
 
 	// Register domain middleware stack.
+	h.Use(middleware.SecurityHeaders(basePath))
 	h.Use(middleware.Recovery())
 	h.Use(middleware.Logging())
 	h.Use(middleware.CORS(&cfg.CORS, authOrigins, basePath, appconfig.AuthEnabled(cfg)))

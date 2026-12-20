@@ -17,6 +17,7 @@ type DomainMetrics struct {
 	ReconcileRecovered     *prometheus.CounterVec
 	LLMBreakerFallbacks    prometheus.Counter
 	LLMBreakerState        *prometheus.GaugeVec
+	WorkflowRerunsTotal    prometheus.Counter
 	AuditEntriesTotal      prometheus.Counter
 	AuditVerifyValid       prometheus.Gauge
 	AuditLockRetries       prometheus.Counter
@@ -25,7 +26,13 @@ type DomainMetrics struct {
 	CacheTwoLevelHits      *prometheus.CounterVec
 	CacheTwoLevelMisses    prometheus.Counter
 	CacheTwoLevelEvictions prometheus.Counter
+	Runtime304Total        prometheus.Counter
+	RuntimeSnapshotHits    prometheus.Counter
+	WriteLockDuration      prometheus.Histogram
+	WriteLockTimeouts      prometheus.Counter
+	WriteLockReleaseErrors prometheus.Counter
 	MinioBreakerRejects    prometheus.Counter
+	AuthLockoutsTotal      prometheus.Counter
 }
 
 // NewDomainMetrics constructs and registers all domain metrics onto reg.
@@ -79,6 +86,12 @@ func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
 			Name:      "llm_breaker_state",
 			Help:      "Current LLM circuit breaker state (1 for active state, 0 otherwise).",
 		}, []string{"state"}),
+		WorkflowRerunsTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "ai",
+			Name:      "workflow_reruns_total",
+			Help:      "Total admin-triggered recovery reruns of workflows via /api/v1/ai/workflows/:run_id/rerun.",
+		}),
 		AuditEntriesTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "rainbow_bridge",
 			Subsystem: "audit",
@@ -127,11 +140,48 @@ func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
 			Name:      "twolevel_evictions_total",
 			Help:      "Total local L1 cache evictions triggered by writes or cross-replica Pub/Sub broadcasts.",
 		}),
+		Runtime304Total: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "runtime",
+			Name:      "http_304_not_modified_total",
+			Help:      "Total runtime config polls answered with HTTP 304 Not Modified via ETag.",
+		}),
+		RuntimeSnapshotHits: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "runtime",
+			Name:      "snapshot_cache_hits_total",
+			Help:      "Total immutable verified runtime snapshot cache hits avoiding repeated storage/hash reads.",
+		}),
+		WriteLockDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "writelock",
+			Name:      "acquire_duration_seconds",
+			Help:      "Time spent waiting to acquire the distributed write lock in seconds.",
+			Buckets:   []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
+		}),
+		WriteLockTimeouts: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "writelock",
+			Name:      "timeouts_total",
+			Help:      "Total write requests rejected with HTTP 503 due to distributed write lock acquisition timeout.",
+		}),
+		WriteLockReleaseErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "writelock",
+			Name:      "release_errors_total",
+			Help:      "Total failures releasing the distributed write lock after handler execution.",
+		}),
 		MinioBreakerRejects: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "rainbow_bridge",
 			Subsystem: "storage",
 			Name:      "minio_breaker_rejections_total",
 			Help:      "Total MinIO storage calls short-circuited by the MinIO circuit breaker.",
+		}),
+		AuthLockoutsTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "auth",
+			Name:      "lockouts_total",
+			Help:      "Total client IP lockouts triggered by repeated failed admin login attempts.",
 		}),
 	}
 
@@ -143,6 +193,7 @@ func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
 		m.ReconcileRecovered,
 		m.LLMBreakerFallbacks,
 		m.LLMBreakerState,
+		m.WorkflowRerunsTotal,
 		m.AuditEntriesTotal,
 		m.AuditVerifyValid,
 		m.AuditLockRetries,
@@ -151,7 +202,13 @@ func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
 		m.CacheTwoLevelHits,
 		m.CacheTwoLevelMisses,
 		m.CacheTwoLevelEvictions,
+		m.Runtime304Total,
+		m.RuntimeSnapshotHits,
+		m.WriteLockDuration,
+		m.WriteLockTimeouts,
+		m.WriteLockReleaseErrors,
 		m.MinioBreakerRejects,
+		m.AuthLockoutsTotal,
 	)
 	m.SetLLMBreakerState("closed")
 	m.AuditVerifyValid.Set(1)

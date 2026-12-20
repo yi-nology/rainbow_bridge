@@ -10,8 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/logx"
 	"github.com/oekit/pkg/errors"
 	"github.com/redis/go-redis/v9"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 )
 
 var pgChannelIdentRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,62}$`)
@@ -38,11 +40,14 @@ type SSEEventBus interface {
 
 // --- Redis Pub/Sub Implementation ---
 
-// RedisSSEEventBus distributes AI/Workflow SSE events via Redis Pub/Sub.
+// RedisSSEEventBus distributes AI/Workflow SSE events via Redis Pub/Sub with
+// automatic exponential-backoff reconnection on transient Redis restarts.
 type RedisSSEEventBus struct {
-	client *redis.Client
-	label  string
-	subCh  string
+	client         *redis.Client
+	label          string
+	subCh          string
+	subscribeFn    func(ctx context.Context) *redis.PubSub
+	initialBackoff time.Duration
 
 	mu     sync.Mutex
 	pubsub *redis.PubSub
@@ -60,10 +65,11 @@ func NewRedisSSEEventBus(client *redis.Client, channel string) *RedisSSEEventBus
 		ch = "rb:ai:events"
 	}
 	return &RedisSSEEventBus{
-		client: client,
-		label:  "redis-pubsub",
-		subCh:  ch,
-		done:   make(chan struct{}),
+		client:         client,
+		label:          "redis-pubsub",
+		subCh:          ch,
+		done:           make(chan struct{}),
+		initialBackoff: 200 * time.Millisecond,
 	}
 }
 
@@ -82,12 +88,19 @@ func (b *RedisSSEEventBus) Publish(ctx context.Context, ev CrossReplicaEvent) er
 	return b.client.Publish(pubCtx, b.subCh, raw).Err()
 }
 
+func (b *RedisSSEEventBus) openPubSub(ctx context.Context) *redis.PubSub {
+	if b.subscribeFn != nil {
+		return b.subscribeFn(ctx)
+	}
+	return b.client.Subscribe(ctx, b.subCh)
+}
+
 func (b *RedisSSEEventBus) Subscribe(ctx context.Context, handler func(CrossReplicaEvent)) error {
-	if b == nil || b.client == nil || handler == nil {
+	if b == nil || (b.client == nil && b.subscribeFn == nil) || handler == nil {
 		return nil
 	}
 	subCtx, cancel := context.WithCancel(ctx)
-	ps := b.client.Subscribe(subCtx, b.subCh)
+	ps := b.openPubSub(subCtx)
 	if _, err := ps.Receive(subCtx); err != nil {
 		cancel()
 		_ = ps.Close()
@@ -103,27 +116,75 @@ func (b *RedisSSEEventBus) Subscribe(ctx context.Context, handler func(CrossRepl
 	}
 	b.pubsub = ps
 	b.cancel = cancel
+	backoff := b.initialBackoff
 	b.mu.Unlock()
+	if backoff <= 0 {
+		backoff = 200 * time.Millisecond
+	}
 
 	async.GoSafe(func() {
 		defer close(b.done)
 		defer func() {
-			_ = ps.Close()
+			b.mu.Lock()
+			active := b.pubsub
+			b.pubsub = nil
+			b.mu.Unlock()
+			if active != nil {
+				_ = active.Close()
+			}
 		}()
-		msgCh := ps.Channel()
+
+		curPS := ps
 		for {
-			select {
-			case <-subCtx.Done():
-				return
-			case msg, ok := <-msgCh:
-				if !ok {
+			msgCh := curPS.Channel()
+			disconnected := false
+			for !disconnected {
+				select {
+				case <-subCtx.Done():
 					return
+				case msg, ok := <-msgCh:
+					if !ok {
+						disconnected = true
+						continue
+					}
+					var ev CrossReplicaEvent
+					if err := json.Unmarshal([]byte(msg.Payload), &ev); err != nil {
+						continue
+					}
+					handler(ev)
 				}
-				var ev CrossReplicaEvent
-				if err := json.Unmarshal([]byte(msg.Payload), &ev); err != nil {
+			}
+
+			// Reconnect loop with bounded exponential backoff on transient Redis restart.
+			_ = curPS.Close()
+			logx.Delegating("ai/pubsub").Warn("redis sse channel disconnected, attempting reconnect", "channel", b.subCh)
+			for {
+				select {
+				case <-subCtx.Done():
+					return
+				case <-time.After(backoff):
+				}
+				observability.Default().SSEReconnectsTotal.Inc()
+				nextPS := b.openPubSub(subCtx)
+				if _, err := nextPS.Receive(subCtx); err != nil {
+					_ = nextPS.Close()
+					if backoff < 3*time.Second {
+						backoff *= 2
+					}
 					continue
 				}
-				handler(ev)
+				b.mu.Lock()
+				if b.closed {
+					b.mu.Unlock()
+					_ = nextPS.Close()
+					return
+				}
+				b.pubsub = nextPS
+				b.mu.Unlock()
+				curPS = nextPS
+				backoff = 200 * time.Millisecond
+				logx.Delegating("ai/pubsub").Info("redis sse channel reconnected", "channel", b.subCh)
+				break
 			}
 		}
 	})

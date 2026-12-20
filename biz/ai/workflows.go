@@ -761,20 +761,10 @@ func (e *Engine) RunAgentSession(ctx context.Context, actor, sessionID, message 
 		return nil, errors.NewBadRequestError("message is required")
 	}
 
-	e.sessionsMu.Lock()
-	sess, ok := e.sessions[sessionID]
-	if !ok {
-		var err error
-		sess, err = e.agentRT.NewSession(ctx, runtime.SessionOptions{
-			ID: sessionID,
-		})
-		if err != nil {
-			e.sessionsMu.Unlock()
-			return nil, errors.Wrap(err, "create agent session")
-		}
-		e.sessions[sessionID] = sess
+	sess, err := e.getOrCreateSession(ctx, sessionID)
+	if err != nil {
+		return nil, errors.Wrap(err, "create agent session")
 	}
-	e.sessionsMu.Unlock()
 
 	// Declare full controlplane support on first use
 	_ = e.control.Declare(ctx, sessionID, controlplane.FullCommandSupport())

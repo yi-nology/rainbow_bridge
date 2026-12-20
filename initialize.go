@@ -30,6 +30,7 @@ import (
 	aihandler "github.com/yi-nology/rainbow_bridge/biz/handler/ai"
 	versionhandler "github.com/yi-nology/rainbow_bridge/biz/handler/version"
 	"github.com/yi-nology/rainbow_bridge/biz/middleware"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	bizrouter "github.com/yi-nology/rainbow_bridge/biz/router"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
 	appconfig "github.com/yi-nology/rainbow_bridge/pkg/config"
@@ -262,6 +263,9 @@ func InitializeWithConfig(cfg *appconfig.Config, buildConfig BuildConfig, backup
 	svc := service.NewService(db, redisClient, basePath, cfg)
 	var auditLedger *audit.Ledger
 	if auditLedger, err = audit.NewLedger(db); err == nil {
+		if redisClient != nil {
+			auditLedger.SetLocker(lock.New(redisClient, "rainbow_bridge:audit_chain_append", 10*time.Second, 5*time.Second))
+		}
 		svc.SetAuditLedger(auditLedger)
 	} else {
 		appLog.Warn("failed to initialize tamper-evident audit ledger", logx.ErrKey, err)
@@ -382,7 +386,9 @@ func InitializeWithConfig(cfg *appconfig.Config, buildConfig BuildConfig, backup
 		if metricsPath == "" {
 			metricsPath = "/metrics"
 		}
-		h.GET(metricsPath, hertzmetrics.MetricsHandler())
+		h.GET(metricsPath, hertzmetrics.MetricsHandler(
+			hertzmetrics.WithExtraGatherers(observability.DomainGatherer()),
+		))
 	}
 
 	// Register health check routes (/healthz) backed by oekit/hertz/health.
@@ -391,6 +397,9 @@ func InitializeWithConfig(cfg *appconfig.Config, buildConfig BuildConfig, backup
 	}
 	if redisClient != nil {
 		checkers = append(checkers, redischeck.NamedRedisChecker("redis", redisClient))
+	}
+	if aiEngine != nil && aiEngine.QueueHealthChecker() != nil {
+		checkers = append(checkers, health.NamedChecker("ai-queue", aiEngine.QueueHealthChecker()))
 	}
 	health.RegisterHealthRoutes(h,
 		health.WithPingPath(""),

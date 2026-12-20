@@ -551,3 +551,24 @@ func mintEffectHolder() (string, error) {
 	}
 	return hex.EncodeToString(buf), nil
 }
+
+// PruneCompleted removes completed (done=true) sideeffect action records older than
+// olderThan while preserving all active intents and unresolved uncertain rows.
+func (s *GormEffectStore) PruneCompleted(ctx context.Context, olderThan time.Duration) (int64, error) {
+	if s == nil || s.db == nil || olderThan <= 0 {
+		return 0, nil
+	}
+	cutoff := s.clock.Now().UTC().Add(-olderThan)
+	var affected int64
+	err := runWithSQLRetry(ctx, func() error {
+		res := s.db.WithContext(ctx).
+			Where("done = ? AND updated_at < ?", true, cutoff).
+			Delete(&AISideEffectAction{})
+		if res.Error != nil {
+			return res.Error
+		}
+		affected = res.RowsAffected
+		return nil
+	})
+	return affected, err
+}

@@ -223,6 +223,35 @@ func (b *GormBoardStore) Complete(ctx context.Context, id taskboard.TaskID, toke
 	})
 }
 
+// PruneExpired removes completed, stale open, or long-expired taskboard rows older than
+// olderThan so ai_board_task stays bounded on long-running multi-replica clusters.
+// Live claimed leases are never deleted.
+func (b *GormBoardStore) PruneExpired(ctx context.Context, olderThan time.Duration) (int64, error) {
+	if b == nil || b.db == nil || olderThan <= 0 {
+		return 0, nil
+	}
+	now := b.clock.Now().UTC()
+	cutoff := now.Add(-olderThan)
+	nowMS := now.UnixMilli()
+	var affected int64
+	err := runWithSQLRetry(ctx, func() error {
+		res := b.db.WithContext(ctx).
+			Where("updated_at < ? AND (state IN ? OR (state = ? AND until_ms > 0 AND until_ms < ?))",
+				cutoff,
+				[]string{string(taskboard.StateDone), string(taskboard.StateOpen)},
+				string(taskboard.StateClaimed),
+				nowMS,
+			).
+			Delete(&AIBoardTask{})
+		if res.Error != nil {
+			return res.Error
+		}
+		affected = res.RowsAffected
+		return nil
+	})
+	return affected, err
+}
+
 func verifyBoardDepsDone(ctx context.Context, tx *gorm.DB, deps []taskboard.TaskID) error {
 	for _, d := range deps {
 		var row AIBoardTask

@@ -19,6 +19,8 @@ import (
 	"github.com/oagentkit/queue/worker"
 	"github.com/oagentkit/toolgate/policy"
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/loop"
+	"github.com/oekit/hertz/health"
 	hertzsse "github.com/oekit/hertz/sse"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/errors"
@@ -157,18 +159,22 @@ type Engine struct {
 	policyGate  *policy.Gate
 	commitGuard *commitgate.Guard
 
-	traces     *trace.Collector
-	sseHub     *sse.Hub
-	sseResp    *hertzsse.Responder
-	eventBus   SSEEventBus
-	sseMu      sync.Mutex
-	sseReplay  []sse.Event
-	seenSeqs   map[uint64]struct{}
-	seenOrder  []uint64
-	sseNextID  uint64
-	bgWG       sync.WaitGroup
-	sessionsMu sync.RWMutex
-	sessions   map[string]*runtime.Session
+	traces       *trace.Collector
+	sseHub       *sse.Hub
+	sseResp      *hertzsse.Responder
+	eventBus     SSEEventBus
+	sseMu        sync.Mutex
+	sseReplay    []sse.Event
+	seenSeqs     map[uint64]struct{}
+	seenOrder    []uint64
+	sseNextID    uint64
+	bgWG         sync.WaitGroup
+	maintCancel  context.CancelFunc
+	maintLoop    *loop.Loop
+	sessionsMu   sync.RWMutex
+	sessions     map[string]*runtime.Session
+	sessionOrder []string
+	maxSessions  int
 }
 
 // EngineDependencies bundles collaborators injected into NewEngine.
@@ -182,6 +188,8 @@ type EngineDependencies struct {
 	SSEEventBus            SSEEventBus
 	QueueHeartbeatInterval time.Duration
 	QueueStaleAfter        time.Duration
+	MaintenanceInterval    time.Duration
+	MaxSessions            int
 }
 
 // NewEngine constructs and migrates the goagent-kernel + goagent-runtime AI & Workflow engine.
@@ -246,6 +254,10 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 	}
 
 	hub := sse.NewHub()
+	maxSessions := deps.MaxSessions
+	if maxSessions <= 0 {
+		maxSessions = 256
+	}
 	eng := &Engine{
 		db:             deps.DB,
 		svc:            deps.Service,
@@ -263,6 +275,7 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 		sseHub:         hub,
 		seenSeqs:       make(map[uint64]struct{}, 256),
 		sessions:       make(map[string]*runtime.Session),
+		maxSessions:    maxSessions,
 	}
 	eng.sseResp = hertzsse.NewResponder(hub, eng.replaySSEEvents)
 
@@ -470,7 +483,87 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 		}
 	}
 
+	// Start periodic background maintenance loop:
+	// - event-stall dead-replica workflow reconciliation (RecoverInterrupted)
+	// - bounded retention pruning for ai_board_task (7d) and ai_sideeffect_action (30d)
+	if deps.DB != nil {
+		maintInterval := deps.MaintenanceInterval
+		if maintInterval <= 0 {
+			maintInterval = 60 * time.Second
+		}
+		maintCtx, maintCancel := context.WithCancel(context.Background())
+		eng.maintCancel = maintCancel
+		eng.maintLoop = loop.Run(maintCtx, loop.Config{
+			Interval:   maintInterval,
+			FirstDelay: maintInterval,
+			Name:       "ai.maintenance",
+		}, eng.runMaintenanceTick)
+	}
+
 	return eng, nil
+}
+
+func (e *Engine) runMaintenanceTick(_ context.Context) {
+	if e == nil {
+		return
+	}
+	tickCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := e.RecoverInterrupted(tickCtx); err != nil {
+		aiLog.Warn("periodic orphan workflow reconciliation completed with warnings", logx.ErrKey, err)
+	}
+	if e.board != nil {
+		if _, err := e.board.PruneExpired(tickCtx, 7*24*time.Hour); err != nil {
+			aiLog.Warn("prune expired taskboard leases failed", logx.ErrKey, err)
+		}
+	}
+	if es, ok := e.effects.(*GormEffectStore); ok && es != nil {
+		if _, err := es.PruneCompleted(tickCtx, 30*24*time.Hour); err != nil {
+			aiLog.Warn("prune completed sideeffect records failed", logx.ErrKey, err)
+		}
+	}
+}
+
+func (e *Engine) getOrCreateSession(ctx context.Context, sessionID string) (*runtime.Session, error) {
+	e.sessionsMu.Lock()
+	if sess, ok := e.sessions[sessionID]; ok {
+		e.touchSessionLocked(sessionID)
+		e.sessionsMu.Unlock()
+		return sess, nil
+	}
+	e.sessionsMu.Unlock()
+
+	// Create session outside sessionsMu so DB I/O never blocks concurrent readers.
+	sess, err := e.agentRT.NewSession(ctx, runtime.SessionOptions{ID: sessionID})
+	if err != nil {
+		return nil, err
+	}
+
+	e.sessionsMu.Lock()
+	if existing, ok := e.sessions[sessionID]; ok {
+		e.touchSessionLocked(sessionID)
+		e.sessionsMu.Unlock()
+		return existing, nil
+	}
+	e.sessions[sessionID] = sess
+	e.sessionOrder = append(e.sessionOrder, sessionID)
+	if e.maxSessions > 0 && len(e.sessions) > e.maxSessions {
+		oldestID := e.sessionOrder[0]
+		e.sessionOrder = e.sessionOrder[1:]
+		delete(e.sessions, oldestID)
+	}
+	e.sessionsMu.Unlock()
+	return sess, nil
+}
+
+func (e *Engine) touchSessionLocked(sessionID string) {
+	for i, id := range e.sessionOrder {
+		if id == sessionID {
+			e.sessionOrder = append(e.sessionOrder[:i], e.sessionOrder[i+1:]...)
+			break
+		}
+	}
+	e.sessionOrder = append(e.sessionOrder, sessionID)
 }
 
 // RecoverBootOrphans reclaims running workflows owned by this replica (or unowned)
@@ -500,6 +593,12 @@ func (e *Engine) Close(ctx context.Context) error {
 		return nil
 	}
 	var firstErr error
+	if e.maintCancel != nil {
+		e.maintCancel()
+	}
+	if e.maintLoop != nil {
+		e.maintLoop.Wait()
+	}
 	if e.queuePool != nil {
 		if err := e.queuePool.Close(ctx); err != nil && firstErr == nil {
 			firstErr = err
@@ -530,6 +629,26 @@ func (e *Engine) Close(ctx context.Context) error {
 // SSEHandler returns the oekit/hertz/sse Responder HTTP handler for /api/v1/ai/events.
 func (e *Engine) SSEHandler() *hertzsse.Responder {
 	return e.sseResp
+}
+
+// QueueHealthChecker returns an oekit/hertz/health checker verifying sqlqueue
+// reachability and guarding against dead-letter queue buildup (> 50 dead-letter items).
+func (e *Engine) QueueHealthChecker() health.HealthChecker {
+	if e == nil || e.queueStore == nil || e.db == nil {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		var dead int64
+		if err := e.db.WithContext(ctx).Table(workflowQueueTable).
+			Where("status = ?", sqlqueue.StatusDeadLetter).
+			Count(&dead).Error; err != nil {
+			return errors.Wrap(err, "check ai workflow queue table")
+		}
+		if dead > 50 {
+			return errors.Newf("ai workflow dead-letter backlog exceeded threshold (%d > 50)", dead)
+		}
+		return nil
+	}
 }
 
 // Status returns current engine capabilities.
@@ -835,7 +954,7 @@ func (e *Engine) GetWorkflowRun(ctx context.Context, runID string) (map[string]a
 			if meta.Status != "" && snap.Status != "" {
 				meta.Status = snap.Status
 			}
-		} else if errors.Is(loadErr, checkpoint.ErrNotFound) {
+		} else if errors.Is(loadErr, checkpoint.ErrNotFound) && meta.RunID == "" {
 			return nil, errors.NewNotFoundError("workflow run not found")
 		}
 	}

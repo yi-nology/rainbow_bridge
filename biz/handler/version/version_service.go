@@ -10,6 +10,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/httpjson"
+	"github.com/yi-nology/rainbow_bridge/biz/ai"
 	version "github.com/yi-nology/rainbow_bridge/biz/model/version"
 )
 
@@ -132,7 +133,11 @@ func fetchLatestGitHubRelease(ctx context.Context) (*version.GitHubReleaseInfo, 
 	}
 
 	var release GitHubRelease
-	if err := httpjson.DoJSON(ctx, &http.Client{Timeout: 10 * time.Second}, req, &release); err != nil {
+	hc, _, err := ai.NewSSRFSafeHTTPClient(10*time.Second, false)
+	if err != nil {
+		return nil, errors.Wrap(err, "init ssrf-safe http client")
+	}
+	if err := httpjson.DoJSON(ctx, hc, req, &release); err != nil {
 		return nil, errors.Wrap(err, "fetch latest GitHub release")
 	}
 

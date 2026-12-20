@@ -15,6 +15,8 @@ import (
 
 	"github.com/oagentkit/agent/roundguard"
 	"github.com/oagentkit/guardx/logredact"
+	"github.com/oagentkit/queue/sqlqueue"
+	"github.com/oagentkit/queue/worker"
 	"github.com/oagentkit/toolgate/policy"
 	"github.com/oekit/concurrency/async"
 	hertzsse "github.com/oekit/hertz/sse"
@@ -22,10 +24,14 @@ import (
 	"github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/sse"
 	"github.com/oekit/pkg/timex"
+	"github.com/redis/go-redis/v9"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-kernel/commitgate"
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/reconcile"
+	"github.com/yi-nology/goagent-kernel/sideeffect"
+	"github.com/yi-nology/goagent-kernel/taskboard"
 	"github.com/yi-nology/goagent-runtime/agentloop"
 	"github.com/yi-nology/goagent-runtime/chat"
 	"github.com/yi-nology/goagent-runtime/control"
@@ -36,6 +42,7 @@ import (
 	"github.com/yi-nology/goagent-runtime/trace"
 	"github.com/yi-nology/goagent-runtime/workflow"
 	"github.com/yi-nology/rainbow_bridge/biz/audit"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
 	appconfig "github.com/yi-nology/rainbow_bridge/pkg/config"
 	"gorm.io/gorm"
@@ -60,6 +67,7 @@ type WorkflowRunMeta struct {
 	PipelineKey    string    `gorm:"size:191;index" json:"pipeline_key"`
 	Scope          string    `gorm:"size:255" json:"scope"`
 	Actor          string    `gorm:"size:128;index" json:"actor"`
+	ReplicaID      string    `gorm:"size:128;index" json:"replica_id,omitempty"`
 	Status         string    `gorm:"size:32;not null;index" json:"status"`
 	PendingNode    string    `gorm:"size:64" json:"pending_node,omitempty"`
 	PendingToken   string    `gorm:"size:128" json:"-"`
@@ -93,59 +101,87 @@ func (WorkflowEventRow) TableName() string {
 
 // StatusInfo reports engine capabilities and active integrations to the workbench.
 type StatusInfo struct {
-	Enabled            bool     `json:"enabled"`
-	LLMConfigured      bool     `json:"llm_configured"`
-	Model              string   `json:"model"`
-	WorkflowBackend    string   `json:"workflow_backend"`
-	AgentBackend       string    `json:"agent_backend"`
-	QueueWorkers       int      `json:"queue_workers"`
-	AllowDraftApply    bool     `json:"allow_draft_apply"`
-	Workflows          []string `json:"workflows"`
-	Tools              []string `json:"tools"`
-	KernelVersion      string   `json:"kernel_version"`
-	ActiveRuns         int      `json:"active_runs"`
+	Enabled          bool     `json:"enabled"`
+	LLMConfigured    bool     `json:"llm_configured"`
+	Model            string   `json:"model"`
+	ReplicaID        string   `json:"replica_id,omitempty"`
+	SharedStorage    bool     `json:"shared_storage"`
+	EventBusMode     string   `json:"event_bus_mode,omitempty"`
+	ControlBackend   string   `json:"control_backend,omitempty"`
+	WorkflowBackend  string   `json:"workflow_backend"`
+	AgentBackend     string   `json:"agent_backend"`
+	QueueWorkers     int      `json:"queue_workers"`
+	QueueBackend     string   `json:"queue_backend,omitempty"`
+	QueuePending     int64    `json:"queue_pending"`
+	QueueRunning     int64    `json:"queue_running"`
+	QueueDeadLetter  int64    `json:"queue_dead_letter"`
+	BreakerState     string   `json:"breaker_state,omitempty"`
+	BreakerFallbacks uint64   `json:"breaker_fallbacks"`
+	SSRFGuardEnabled bool     `json:"ssrf_guard_enabled"`
+	AllowDraftApply  bool     `json:"allow_draft_apply"`
+	Workflows        []string `json:"workflows"`
+	Tools            []string `json:"tools"`
+	KernelVersion    string   `json:"kernel_version"`
+	ActiveRuns       int      `json:"active_runs"`
 }
 
 // Engine wires goagent-runtime (Workflow + Standalone Agent Runtime + Control + Trace),
 // goagent-kernel (commitgate + contract + eventbus), oagentkit (toolgate/policy + guardx),
 // oekit/pkg/sse, and biz/audit into Rainbow Bridge.
 type Engine struct {
-	db          *gorm.DB
-	svc         *service.Service
-	auditLedger *audit.Ledger
-	cfg         appconfig.AIConfig
-	model       chat.Model
-	modelName   string
-	clock       timex.Clock
+	db             *gorm.DB
+	svc            *service.Service
+	auditLedger    *audit.Ledger
+	cfg            appconfig.AIConfig
+	model          chat.Model
+	modelName      string
+	replicaID      string
+	sharedStorage  bool
+	eventBusMode   string
+	controlBackend string
+	clock          timex.Clock
 
-	agentRT        *runtime.Runtime
-	store          storage.Provider
-	control        *control.Controller
-	wf             *runtime.Workflow
-	checkpoints    checkpoint.StoreCAS
-	reviewEngine   *workflow.Engine
-	diagnoseEngine *workflow.Engine
+	agentRT     *runtime.Runtime
+	store       storage.Provider
+	effects     sideeffect.Store
+	board       *GormBoardStore
+	control     *control.Controller
+	reconciler  *reconcile.Reconciler
+	queueStore  *sqlqueue.Store
+	queuePool   *worker.Pool
+	wf          *runtime.Workflow
+	checkpoints checkpoint.StoreCAS
+	reviewApp   *runtime.WorkflowApp
+	diagnoseApp *runtime.WorkflowApp
 	tools       []pipeline.Tool
 	policyGate  *policy.Gate
 	commitGuard *commitgate.Guard
 
-	traces      *trace.Collector
-	sseHub      *sse.Hub
-	sseResp     *hertzsse.Responder
-	sseMu       sync.Mutex
-	sseReplay   []sse.Event
-	sseNextID   uint64
-	bgWG        sync.WaitGroup
-	sessionsMu  sync.RWMutex
-	sessions    map[string]*runtime.Session
+	traces     *trace.Collector
+	sseHub     *sse.Hub
+	sseResp    *hertzsse.Responder
+	eventBus   SSEEventBus
+	sseMu      sync.Mutex
+	sseReplay  []sse.Event
+	seenSeqs   map[uint64]struct{}
+	seenOrder  []uint64
+	sseNextID  uint64
+	bgWG       sync.WaitGroup
+	sessionsMu sync.RWMutex
+	sessions   map[string]*runtime.Session
 }
 
 // EngineDependencies bundles collaborators injected into NewEngine.
 type EngineDependencies struct {
-	DB          *gorm.DB
-	Service     *service.Service
-	AuditLedger *audit.Ledger
-	Config      appconfig.AIConfig
+	DB                     *gorm.DB
+	Service                *service.Service
+	AuditLedger            *audit.Ledger
+	Config                 appconfig.AIConfig
+	RedisClient            *redis.Client
+	PGDSN                  string
+	SSEEventBus            SSEEventBus
+	QueueHeartbeatInterval time.Duration
+	QueueStaleAfter        time.Duration
 }
 
 // NewEngine constructs and migrates the goagent-kernel + goagent-runtime AI & Workflow engine.
@@ -165,8 +201,17 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 	}
 
 	if deps.DB != nil {
-		if err := deps.DB.AutoMigrate(&WorkflowRunMeta{}, &WorkflowEventRow{}, &AICheckpointSnapshot{}); err != nil {
-			return nil, errors.Wrap(err, "migrate ai workflow tables")
+		if err := deps.DB.AutoMigrate(
+			&WorkflowRunMeta{},
+			&WorkflowEventRow{},
+			&AICheckpointSnapshot{},
+			&AIBoardTask{},
+			&AISideEffectResource{},
+			&AISideEffectAction{},
+			&AIControlState{},
+			&AIWorkflowQueueItem{},
+		); err != nil {
+			return nil, errors.Wrap(err, "migrate ai distributed runtime tables")
 		}
 	}
 
@@ -176,16 +221,24 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 		}
 	}
 
-	model, modelName, err := buildChatModel(ctx, cfg.LLM)
+	model, modelName, err := buildChatModel(ctx, cfg)
 	if err != nil {
 		return nil, errors.Wrap(err, "build chat model")
 	}
 
-	var ctrlStore control.Store
-	if fileStore, err := control.OpenFile(cfg.DBPath + ".control.json"); err == nil {
-		ctrlStore = fileStore
+	replicaID := newReplicaID()
+	bootTime := time.Now().UTC()
+
+	var (
+		ctrlStore      control.Store
+		controlBackend string
+	)
+	if deps.DB != nil {
+		ctrlStore = NewGormControlStore(deps.DB)
+		controlBackend = "gorm-cas"
 	} else {
 		ctrlStore = control.NewMemStore()
+		controlBackend = "memory"
 	}
 	ctrl, err := control.New(ctrlStore)
 	if err != nil {
@@ -194,21 +247,62 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 
 	hub := sse.NewHub()
 	eng := &Engine{
-		db:          deps.DB,
-		svc:         deps.Service,
-		auditLedger: deps.AuditLedger,
-		cfg:         cfg,
-		model:       model,
-		modelName:   modelName,
-		clock:       timex.SystemClock{},
-		control:     ctrl,
-		policyGate:  policy.NewGate(policy.DefaultPolicy(), nil),
-		commitGuard: commitgate.NewGuard(contract.IsTerminalStatus),
-		traces:      trace.NewCollector(),
-		sseHub:      hub,
-		sessions:    make(map[string]*runtime.Session),
+		db:             deps.DB,
+		svc:            deps.Service,
+		auditLedger:    deps.AuditLedger,
+		cfg:            cfg,
+		model:          model,
+		modelName:      modelName,
+		replicaID:      replicaID,
+		controlBackend: controlBackend,
+		clock:          timex.SystemClock{},
+		control:        ctrl,
+		policyGate:     policy.NewGate(policy.DefaultPolicy(), nil),
+		commitGuard:    commitgate.NewGuard(contract.IsTerminalStatus),
+		traces:         trace.NewCollector(),
+		sseHub:         hub,
+		seenSeqs:       make(map[uint64]struct{}, 256),
+		sessions:       make(map[string]*runtime.Session),
 	}
 	eng.sseResp = hertzsse.NewResponder(hub, eng.replaySSEEvents)
+
+	if deps.DB != nil {
+		rec, recErr := reconcile.New(NewGormReconcileStore(deps.DB), eng.publishReconcileEvent, reconcile.Config{
+			InstanceID:       replicaID,
+			Boot:             bootTime,
+			DisableHeartbeat: true,
+		})
+		if recErr != nil {
+			return nil, errors.Wrap(recErr, "init orphan reconciler")
+		}
+		eng.reconciler = rec
+	}
+
+	// Wire cross-replica SSE event fan-out bus:
+	// explicit bus > Redis Pub/Sub > PostgreSQL LISTEN/NOTIFY > local-only.
+	switch {
+	case deps.SSEEventBus != nil:
+		eng.eventBus = deps.SSEEventBus
+	case deps.RedisClient != nil:
+		eng.eventBus = NewRedisSSEEventBus(deps.RedisClient, "rb:ai:events")
+	case strings.TrimSpace(deps.PGDSN) != "":
+		if pgBus, pgErr := NewPGNotifySSEEventBus(deps.PGDSN, "rb_ai_events"); pgErr == nil {
+			eng.eventBus = pgBus
+		} else {
+			aiLog.Warn("failed to init postgres LISTEN/NOTIFY bus, falling back to local-only", logx.ErrKey, pgErr)
+		}
+	}
+	if eng.eventBus != nil {
+		eng.eventBusMode = eng.eventBus.Mode()
+		if subErr := eng.eventBus.Subscribe(context.Background(), eng.handleRemoteSSEEvent); subErr != nil {
+			aiLog.Warn("failed to subscribe cross-replica SSE bus", "mode", eng.eventBusMode, logx.ErrKey, subErr)
+			_ = eng.eventBus.Close()
+			eng.eventBus = nil
+			eng.eventBusMode = "local-only"
+		}
+	} else {
+		eng.eventBusMode = "local-only"
+	}
 
 	tools := eng.buildGovernedTools()
 	eng.tools = tools
@@ -250,8 +344,8 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 	}
 
 	rtCfg := runtime.Config{
-		Model: agentModel,
-		Tools: tools,
+		Model:  agentModel,
+		Tools:  tools,
 		System: "你是虹桥计划（Rainbow Bridge）配置运维助手。只根据工具返回的真实配置数据作答，敏感项必须提醒人工确认，不得编造环境或版本号。",
 		Budget: roundguard.Budget{
 			MaxRounds:    6,
@@ -261,13 +355,30 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 		ApprovalGate: approvalGate,
 		Controller:   ctrl,
 	}
-	// Build durable Workflow Engines backed by Rainbow Bridge's own GORM DB checkpoint.StoreCAS
-	// (works across SQLite/MySQL/Postgres and survives process restarts without driver conflicts).
+	// Build durable Workflow + Agent Runtime backed by shared GORM storage (SQLite/MySQL/Postgres)
+	// with cross-replica exclusive ownership via taskboard.Board + workflow.BoardRunGate.
 	obsSink := observe.RedactSink(func(ev eventbus.Event) {
 		eng.traces.Handle(ev)
 		eng.publishKernelEvent(ev.SessionID, ev.Type, ev.Payload)
 	}, logredact.Redact)
-	eng.store = storage.NewMem()
+
+	var runGate workflow.RunGate
+	if deps.DB != nil {
+		eng.sharedStorage = true
+		eng.store = NewGormStorageProvider(deps.DB)
+		eng.checkpoints = eng.store.Checkpoints()
+		eng.effects = eng.store.Effects()
+		eng.board = NewGormBoardStore(deps.DB)
+		var gateErr error
+		runGate, gateErr = workflow.BoardRunGate(eng.board, taskboard.AgentID(replicaID))
+		if gateErr != nil {
+			return nil, errors.Wrap(gateErr, "init distributed workflow run gate")
+		}
+	} else {
+		eng.store = storage.NewMem()
+		eng.effects = eng.store.Effects()
+	}
+
 	agentRT, err := runtime.NewEmbedded(rtCfg, runtime.WithStorage(eng.store), runtime.WithSideEffectTTL(cfg.ParseReviewTTL()))
 	if err != nil {
 		return nil, errors.Wrap(err, "init embedded agent runtime")
@@ -276,15 +387,17 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 
 	var wf *runtime.Workflow
 	if deps.DB != nil {
-		eng.checkpoints = newGormCheckpointStore(deps.DB)
 		wf, err = runtime.NewWorkflow(runtime.WorkflowConfig{
-			Backend:  runtime.WorkflowMemory(),
-			Observer: obsSink,
-		})
+			Backend:      runtime.WorkflowMemory(),
+			RunGate:      runGate,
+			OwnershipTTL: runtime.DefaultOwnershipTTL,
+			Observer:     obsSink,
+		}, runtime.WithStorage(eng.store))
 	} else {
 		wf, err = runtime.NewWorkflow(runtime.WorkflowConfig{
-			Backend:  runtime.WorkflowMemory(),
-			Observer: obsSink,
+			Backend:      runtime.WorkflowMemory(),
+			OwnershipTTL: runtime.DefaultOwnershipTTL,
+			Observer:     obsSink,
 		})
 		if err == nil {
 			eng.checkpoints = wf.Store()
@@ -302,28 +415,13 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 		_ = agentRT.Close()
 		return nil, errors.Wrap(err, "build release_review workflow graph")
 	}
-	var reviewEng *workflow.Engine
-	if deps.DB != nil {
-		reviewEng, err = workflow.New(workflow.Config{
-			Store:       newGormCheckpointStore(deps.DB),
-			Bus:         wf.Bus(),
-			MaxParallel: 2,
-		}, reviewGraph)
-	} else {
-		wfApp, bindErr := wf.Bind(reviewGraph)
-		if bindErr != nil {
-			_ = wf.Close()
-			_ = agentRT.Close()
-			return nil, errors.Wrap(bindErr, "bind release_review workflow")
-		}
-		reviewEng = wfApp.Engine()
-	}
+	reviewApp, err := wf.Bind(reviewGraph)
 	if err != nil {
 		_ = wf.Close()
 		_ = agentRT.Close()
-		return nil, errors.Wrap(err, "init release_review workflow engine")
+		return nil, errors.Wrap(err, "bind release_review workflow")
 	}
-	eng.reviewEngine = reviewEng
+	eng.reviewApp = reviewApp
 
 	diagnoseGraph, err := eng.buildDriftDiagnosisGraph()
 	if err != nil {
@@ -331,30 +429,69 @@ func NewEngine(ctx context.Context, deps EngineDependencies) (*Engine, error) {
 		_ = agentRT.Close()
 		return nil, errors.Wrap(err, "build drift_diagnosis workflow graph")
 	}
-	var diagnoseEng *workflow.Engine
-	if deps.DB != nil {
-		diagnoseEng, err = workflow.New(workflow.Config{
-			Store:       newGormCheckpointStore(deps.DB),
-			Bus:         wf.Bus(),
-			MaxParallel: 2,
-		}, diagnoseGraph)
-	} else {
-		wfApp, bindErr := wf.Bind(diagnoseGraph)
-		if bindErr != nil {
-			_ = wf.Close()
-			_ = agentRT.Close()
-			return nil, errors.Wrap(bindErr, "bind drift_diagnosis workflow")
-		}
-		diagnoseEng = wfApp.Engine()
-	}
+	diagnoseApp, err := wf.Bind(diagnoseGraph)
 	if err != nil {
 		_ = wf.Close()
 		_ = agentRT.Close()
-		return nil, errors.Wrap(err, "init drift_diagnosis workflow engine")
+		return nil, errors.Wrap(err, "bind drift_diagnosis workflow")
 	}
-	eng.diagnoseEngine = diagnoseEng
+	eng.diagnoseApp = diagnoseApp
+
+	if eng.reconciler != nil {
+		if recovered, recErr := eng.RecoverBootOrphans(ctx); recErr != nil {
+			aiLog.Warn("boot-time orphan workflow reconciliation completed with warnings", "recovered", recovered, logx.ErrKey, recErr)
+		} else if recovered > 0 {
+			observability.Default().ReconcileRecovered.WithLabelValues("boot").Add(float64(recovered))
+			aiLog.Info("boot-time orphan workflow reconciliation reclaimed stalled runs", "recovered", recovered, "replica", eng.replicaID)
+		}
+	}
+
+	// Start durable cross-replica async workflow queue worker pool (oagentkit/queue/sqlqueue + worker.Pool).
+	if deps.DB != nil {
+		if sqlDB, dbErr := deps.DB.DB(); dbErr == nil && sqlDB != nil {
+			qStore := sqlqueue.New(sqlDB, sqlDialectForGorm(deps.DB), replicaID).
+				WithTable(workflowQueueTable).
+				WithMaxAttempts(3)
+			if migErr := qStore.Migrate(ctx); migErr != nil {
+				_ = eng.Close(context.Background())
+				return nil, errors.Wrap(migErr, "migrate sqlqueue workflow task table")
+			}
+			eng.queueStore = qStore
+			pool := &worker.Pool{
+				Queue:             qStore,
+				Run:               eng.executeQueuedWorkflow,
+				N:                 cfg.QueueWorkers,
+				Log:               logx.Delegating("ai/queue"),
+				HeartbeatInterval: deps.QueueHeartbeatInterval,
+				StaleAfter:        deps.QueueStaleAfter,
+			}
+			pool.Start(context.Background())
+			eng.queuePool = pool
+		}
+	}
 
 	return eng, nil
+}
+
+// RecoverBootOrphans reclaims running workflows owned by this replica (or unowned)
+// whose last activity predates this process's boot anchor.
+func (e *Engine) RecoverBootOrphans(ctx context.Context) (int, error) {
+	if e == nil || e.reconciler == nil {
+		return 0, nil
+	}
+	return e.reconciler.RecoverBootOrphans(ctx)
+}
+
+// RecoverInterrupted runs periodic event-stall reconciliation across running workflows.
+func (e *Engine) RecoverInterrupted(ctx context.Context) (int, error) {
+	if e == nil || e.reconciler == nil {
+		return 0, nil
+	}
+	n, err := e.reconciler.RecoverInterrupted(ctx)
+	if n > 0 {
+		observability.Default().ReconcileRecovered.WithLabelValues("interrupted").Add(float64(n))
+	}
+	return n, err
 }
 
 // Close releases all runtime resources and waits for background event writes to finish.
@@ -362,10 +499,20 @@ func (e *Engine) Close(ctx context.Context) error {
 	if e == nil {
 		return nil
 	}
+	var firstErr error
+	if e.queuePool != nil {
+		if err := e.queuePool.Close(ctx); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if e.eventBus != nil {
+		if err := e.eventBus.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
 	if e.sseHub != nil {
 		_ = e.sseHub.Close(ctx)
 	}
-	var firstErr error
 	if e.wf != nil {
 		if err := e.wf.Close(); err != nil && firstErr == nil {
 			firstErr = err
@@ -398,40 +545,164 @@ func (e *Engine) Status() StatusInfo {
 		toolNames = append(toolNames, t.Name)
 	}
 	sort.Strings(toolNames)
-	return StatusInfo{
-		Enabled:         true,
-		LLMConfigured:   e.model != nil,
-		Model:           e.modelName,
-		WorkflowBackend: e.wf.Report(),
-		AgentBackend:    "goagent-runtime/standalone(sqlite-wal)",
-		QueueWorkers:    e.cfg.QueueWorkers,
-		AllowDraftApply: e.cfg.AllowDraftApply,
-		Workflows:       []string{"release_review", "drift_diagnosis"},
-		Tools:           toolNames,
-		KernelVersion:   "goagent-kernel+v0.101.0",
-		ActiveRuns:      int(active),
+	wfBackend := e.wf.Report()
+	agentBackend := "goagent-runtime/embedded(memory)"
+	if e.sharedStorage {
+		wfBackend = "ownership=board-gate(shared-gorm,replica=" + e.replicaID + ")"
+		agentBackend = "goagent-runtime/embedded(shared-gorm)"
 	}
+	var qPending, qRunning, qDead int64
+	qBackend := "disabled"
+	if e.queueStore != nil {
+		qBackend = "sqlqueue-worker-pool"
+		qPending = e.countQueueByStatus(context.Background(), sqlqueue.StatusPending)
+		qRunning = e.countQueueByStatus(context.Background(), sqlqueue.StatusRunning)
+		qDead = e.countQueueByStatus(context.Background(), sqlqueue.StatusDeadLetter)
+	}
+	breakerState := "closed"
+	var breakerFallbacks uint64
+	if rm, ok := e.model.(*resilientChatModel); ok {
+		breakerState = rm.State()
+		breakerFallbacks = rm.FallbackCount()
+	}
+	return StatusInfo{
+		Enabled:          true,
+		LLMConfigured:    e.model != nil,
+		Model:            e.modelName,
+		ReplicaID:        e.replicaID,
+		SharedStorage:    e.sharedStorage,
+		EventBusMode:     e.eventBusMode,
+		ControlBackend:   e.controlBackend,
+		WorkflowBackend:  wfBackend,
+		AgentBackend:     agentBackend,
+		QueueWorkers:     e.cfg.QueueWorkers,
+		QueueBackend:     qBackend,
+		QueuePending:     qPending,
+		QueueRunning:     qRunning,
+		QueueDeadLetter:  qDead,
+		BreakerState:     breakerState,
+		BreakerFallbacks: breakerFallbacks,
+		SSRFGuardEnabled: true,
+		AllowDraftApply:  e.cfg.AllowDraftApply,
+		Workflows:        []string{"release_review", "drift_diagnosis"},
+		Tools:            toolNames,
+		KernelVersion:    "goagent-kernel+v0.101.0",
+		ActiveRuns:       int(active),
+	}
+}
+
+func (e *Engine) markSeenSeqLocked(seq uint64) bool {
+	if e.seenSeqs == nil {
+		e.seenSeqs = make(map[uint64]struct{}, 256)
+	}
+	if _, dup := e.seenSeqs[seq]; dup {
+		return true
+	}
+	e.seenSeqs[seq] = struct{}{}
+	e.seenOrder = append(e.seenOrder, seq)
+	if len(e.seenOrder) > 512 {
+		evict := e.seenOrder[0]
+		e.seenOrder = e.seenOrder[1:]
+		delete(e.seenSeqs, evict)
+	}
+	return false
 }
 
 func (e *Engine) publishKernelEvent(runID, eventType string, payload map[string]any) {
 	if e == nil || e.sseHub == nil {
 		return
 	}
+	now := e.clock.Now().UTC()
 	cleanPayload := logredact.RedactValue(payload)
 	encoded, _ := json.Marshal(map[string]any{
-		"run_id":   runID,
-		"type":     eventType,
-		"payload":  cleanPayload,
-		"at":       e.clock.Now().UTC().Format(time.RFC3339Nano),
+		"run_id":     runID,
+		"type":       eventType,
+		"payload":    cleanPayload,
+		"replica_id": e.replicaID,
+		"at":         now.Format(time.RFC3339Nano),
 	})
 
-	e.sseMu.Lock()
-	e.sseNextID++
-	seq := e.sseNextID
+	var seq uint64
+	persisted := false
+	if e.db != nil {
+		row := WorkflowEventRow{
+			RunID:     runID,
+			EventType: eventType,
+			Payload:   string(encoded),
+			CreatedAt: now,
+		}
+		// Persist before fan-out so row.ID provides a cluster-wide monotonic SSE cursor
+		// enabling gap-free Last-Event-ID replay on any replica or after Pod restart.
+		if err := runWithSQLRetry(context.Background(), func() error {
+			return e.db.Create(&row).Error
+		}); err == nil && row.ID > 0 {
+			seq = row.ID
+			persisted = true
+		}
+	}
+	if !persisted {
+		e.sseMu.Lock()
+		e.sseNextID++
+		seq = e.sseNextID
+		e.sseMu.Unlock()
+	}
+
 	sseEv := sse.Event{
 		ID:   seq,
 		Type: eventType,
 		Data: string(encoded),
+	}
+
+	e.sseMu.Lock()
+	e.markSeenSeqLocked(seq)
+	e.sseReplay = append(e.sseReplay, sseEv)
+	if len(e.sseReplay) > 256 {
+		e.sseReplay = e.sseReplay[len(e.sseReplay)-256:]
+	}
+	e.sseMu.Unlock()
+
+	e.sseHub.Emit(sseEv)
+	observability.Default().SSEEventsPublished.WithLabelValues("local").Inc()
+
+	if e.eventBus != nil {
+		crossEv := CrossReplicaEvent{
+			OriginReplica: e.replicaID,
+			Seq:           seq,
+			RunID:         runID,
+			EventType:     eventType,
+			Data:          string(encoded),
+			CreatedAt:     now,
+		}
+		bus := e.eventBus
+		e.bgWG.Add(1)
+		async.GoSafe(func() {
+			defer e.bgWG.Done()
+			pubCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := bus.Publish(pubCtx, crossEv); err != nil {
+				aiLog.Debug("cross-replica sse publish skipped", "mode", bus.Mode(), logx.ErrKey, err)
+			}
+		})
+	}
+}
+
+func (e *Engine) handleRemoteSSEEvent(ev CrossReplicaEvent) {
+	if e == nil || e.sseHub == nil || ev.Seq == 0 {
+		return
+	}
+	// Deduplicate self-echoes and repeated Pub/Sub deliveries.
+	if ev.OriginReplica == e.replicaID {
+		return
+	}
+	sseEv := sse.Event{
+		ID:   ev.Seq,
+		Type: ev.EventType,
+		Data: ev.Data,
+	}
+	e.sseMu.Lock()
+	if e.markSeenSeqLocked(ev.Seq) {
+		e.sseMu.Unlock()
+		return
 	}
 	e.sseReplay = append(e.sseReplay, sseEv)
 	if len(e.sseReplay) > 256 {
@@ -439,34 +710,49 @@ func (e *Engine) publishKernelEvent(runID, eventType string, payload map[string]
 	}
 	e.sseMu.Unlock()
 
-	if e.db != nil {
-		row := WorkflowEventRow{
-			RunID:     runID,
-			EventType: eventType,
-			Payload:   string(encoded),
-			CreatedAt: e.clock.Now().UTC(),
-		}
-		// Persist asynchronously via oekit/concurrency/async so SSE hot path never blocks.
-		e.bgWG.Add(1)
-		async.GoSafe(func() {
-			defer e.bgWG.Done()
-			_ = e.db.Create(&row).Error
-		})
-	}
 	e.sseHub.Emit(sseEv)
+	observability.Default().SSEEventsPublished.WithLabelValues("remote").Inc()
 }
 
 func (e *Engine) replaySSEEvents(after uint64) []sse.Event {
-	e.sseMu.Lock()
-	defer e.sseMu.Unlock()
-	if len(e.sseReplay) == 0 {
-		return nil
+	const replayLimit = 256
+	var out []sse.Event
+	var maxDBID uint64
+	seen := make(map[uint64]struct{}, replayLimit)
+
+	// 1. Primary cursor replay from shared DB so reconnects work across any replica or Pod restart.
+	if e.db != nil {
+		var rows []WorkflowEventRow
+		if err := e.db.Where("id > ?", after).Order("id ASC").Limit(replayLimit).Find(&rows).Error; err == nil {
+			out = make([]sse.Event, 0, len(rows))
+			for _, r := range rows {
+				out = append(out, sse.Event{
+					ID:   r.ID,
+					Type: r.EventType,
+					Data: r.Payload,
+				})
+				seen[r.ID] = struct{}{}
+				if r.ID > maxDBID {
+					maxDBID = r.ID
+				}
+			}
+		}
 	}
-	out := make([]sse.Event, 0)
+
+	// 2. Merge any local in-memory events beyond DB snapshot (e.g. DB-less mode or in-flight publish).
+	e.sseMu.Lock()
 	for _, ev := range e.sseReplay {
 		if ev.ID > after {
-			out = append(out, ev)
+			if _, dup := seen[ev.ID]; !dup {
+				out = append(out, ev)
+				seen[ev.ID] = struct{}{}
+			}
 		}
+	}
+	e.sseMu.Unlock()
+
+	if len(out) > 1 {
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	}
 	return out
 }
@@ -475,6 +761,20 @@ func newRunID(prefix string) string {
 	buf := make([]byte, 6)
 	_, _ = rand.Read(buf)
 	return fmt.Sprintf("%s-%d-%s", prefix, time.Now().UTC().Unix(), hex.EncodeToString(buf))
+}
+
+func newReplicaID() string {
+	host, _ := os.Hostname()
+	host = strings.TrimSpace(host)
+	if host == "" {
+		host = "rb"
+	}
+	if len(host) > 24 {
+		host = host[:24]
+	}
+	buf := make([]byte, 4)
+	_, _ = rand.Read(buf)
+	return fmt.Sprintf("%s-%s", host, hex.EncodeToString(buf))
 }
 
 func (e *Engine) upsertRunMeta(ctx context.Context, meta *WorkflowRunMeta) {
@@ -539,20 +839,20 @@ func (e *Engine) GetWorkflowRun(ctx context.Context, runID string) (map[string]a
 			return nil, errors.NewNotFoundError("workflow run not found")
 		}
 	}
-	if plan, planErr := e.reviewEngine.Plan(ctx, runID); planErr == nil {
+	if plan, planErr := e.workflowAppFor(meta.WorkflowType).Plan(ctx, runID); planErr == nil {
 		planVal = plan
 	}
 	sessionTrace, hasTrace := e.traces.Session(runID)
 	usage := e.traces.UsageSummary(runID)
 
 	out := map[string]any{
-		"run_id":         runID,
-		"meta":           meta,
-		"snapshot":       snapMap,
-		"plan":           planVal,
-		"usage":          usage,
-		"has_trace":      hasTrace,
-		"outputs":        decodeResultOutputs(meta.ResultJSON),
+		"run_id":    runID,
+		"meta":      meta,
+		"snapshot":  snapMap,
+		"plan":      planVal,
+		"usage":     usage,
+		"has_trace": hasTrace,
+		"outputs":   decodeResultOutputs(meta.ResultJSON),
 	}
 	if hasTrace {
 		out["trace"] = sessionTrace

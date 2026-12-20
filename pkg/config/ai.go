@@ -11,25 +11,28 @@ import (
 
 // AIConfig configures the goagent-kernel + goagent-runtime orchestration and AI review engine.
 type AIConfig struct {
-	Enabled          bool       `yaml:"enabled" env:"RAINBOW_AI_ENABLED"`
-	DBPath           string     `yaml:"db_path" env:"RAINBOW_AI_DB_PATH"`
-	QueueWorkers     int        `yaml:"queue_workers" env:"RAINBOW_AI_QUEUE_WORKERS"`
-	AuditChainPath   string     `yaml:"audit_chain_path" env:"RAINBOW_AI_AUDIT_CHAIN_PATH"`
-	ReviewTimeout    string     `yaml:"review_timeout" env:"RAINBOW_AI_REVIEW_TIMEOUT"`
-	ReviewTTL        string     `yaml:"review_ttl" env:"RAINBOW_AI_REVIEW_TTL"`
-	AllowDraftApply  bool       `yaml:"allow_draft_apply" env:"RAINBOW_AI_ALLOW_DRAFT_APPLY"`
-	LLM              LLMConfig  `yaml:"llm"`
+	Enabled                    bool      `yaml:"enabled" env:"RAINBOW_AI_ENABLED"`
+	DBPath                     string    `yaml:"db_path" env:"RAINBOW_AI_DB_PATH"`
+	QueueWorkers               int       `yaml:"queue_workers" env:"RAINBOW_AI_QUEUE_WORKERS"`
+	AuditChainPath             string    `yaml:"audit_chain_path" env:"RAINBOW_AI_AUDIT_CHAIN_PATH"`
+	ReviewTimeout              string    `yaml:"review_timeout" env:"RAINBOW_AI_REVIEW_TIMEOUT"`
+	ReviewTTL                  string    `yaml:"review_ttl" env:"RAINBOW_AI_REVIEW_TTL"`
+	AllowDraftApply            bool      `yaml:"allow_draft_apply" env:"RAINBOW_AI_ALLOW_DRAFT_APPLY"`
+	AllowPrivateLLM            bool      `yaml:"allow_private_llm" env:"RAINBOW_AI_ALLOW_PRIVATE_LLM"`
+	BreakerConsecutiveFailures int       `yaml:"breaker_consecutive_failures" env:"RAINBOW_AI_BREAKER_CONSECUTIVE_FAILURES"`
+	BreakerCooldown            string    `yaml:"breaker_cooldown" env:"RAINBOW_AI_BREAKER_COOLDOWN"`
+	LLM                        LLMConfig `yaml:"llm"`
 }
 
 // LLMConfig configures the OpenAI-compatible LLM provider used by the AI review & diagnosis engine.
 // When BaseURL or APIKey is unset, the engine automatically falls back to deterministic rule-based analysis.
 type LLMConfig struct {
-	Provider   string `yaml:"provider" env:"RAINBOW_AI_LLM_PROVIDER"`
-	BaseURL    string `yaml:"base_url" env:"RAINBOW_AI_LLM_BASE_URL"`
-	APIKey     string `yaml:"api_key" env:"RAINBOW_AI_LLM_API_KEY"`
-	Model      string `yaml:"model" env:"RAINBOW_AI_LLM_MODEL"`
-	Timeout    string `yaml:"timeout" env:"RAINBOW_AI_LLM_TIMEOUT"`
-	TokenBudget int   `yaml:"token_budget" env:"RAINBOW_AI_LLM_TOKEN_BUDGET"`
+	Provider    string `yaml:"provider" env:"RAINBOW_AI_LLM_PROVIDER"`
+	BaseURL     string `yaml:"base_url" env:"RAINBOW_AI_LLM_BASE_URL"`
+	APIKey      string `yaml:"api_key" env:"RAINBOW_AI_LLM_API_KEY"`
+	Model       string `yaml:"model" env:"RAINBOW_AI_LLM_MODEL"`
+	Timeout     string `yaml:"timeout" env:"RAINBOW_AI_LLM_TIMEOUT"`
+	TokenBudget int    `yaml:"token_budget" env:"RAINBOW_AI_LLM_TOKEN_BUDGET"`
 }
 
 // LLMConfigured returns true when both BaseURL and APIKey are provided.

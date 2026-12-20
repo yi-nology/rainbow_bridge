@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -78,6 +79,12 @@ func (a *Application) Shutdown(ctx context.Context) error {
 		}
 	}
 	if a.Service != nil {
+		// Strict close-order contract (oekit/data/twolevel): stop Pub/Sub cache
+		// subscribers BEFORE closing the parent Redis client so bus health probes
+		// never observe a closed parent client and subscriptions exit cleanly.
+		if err := a.Service.CloseCache(ctx); err != nil {
+			errs = append(errs, errors.Wrap(err, "close two-level cache"))
+		}
 		a.Service.CloseDistributedControl()
 	}
 	if a.TracerProvider != nil {
@@ -263,11 +270,18 @@ func InitializeWithConfig(cfg *appconfig.Config, buildConfig BuildConfig, backup
 	// Initialize goagent-kernel + goagent-runtime AI/Workflow orchestration engine when enabled.
 	var aiEngine *ai.Engine
 	if cfg.AI.Enabled {
+		pgDSN := ""
+		drv := strings.ToLower(strings.TrimSpace(cfg.Database.Driver))
+		if drv == "postgres" || drv == "postgresql" {
+			pgDSN = cfg.Database.Postgres.DSN
+		}
 		aiEngine, err = ai.NewEngine(context.Background(), ai.EngineDependencies{
 			DB:          db,
 			Service:     svc,
 			AuditLedger: auditLedger,
 			Config:      cfg.AI,
+			RedisClient: redisClient,
+			PGDSN:       pgDSN,
 		})
 		if err != nil {
 			appLog.Warn("failed to initialize AI orchestration engine", logx.ErrKey, err)

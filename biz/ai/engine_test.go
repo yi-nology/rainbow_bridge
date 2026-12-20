@@ -91,6 +91,7 @@ func setupTestEngine(t *testing.T, llmCfg appconfig.LLMConfig) (*Engine, *servic
 			Enabled:         true,
 			DBPath:          filepath.Join(dir, "agent.db"),
 			AllowDraftApply: true,
+			AllowPrivateLLM: llmCfg.LLMConfigured(),
 			LLM:             llmCfg,
 		},
 	})

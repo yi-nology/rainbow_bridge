@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-runtime/control"
+	"github.com/yi-nology/goagent-runtime/workflow"
 	"github.com/yi-nology/rainbow_bridge/biz/ai"
 	"github.com/yi-nology/rainbow_bridge/biz/audit"
 	"github.com/yi-nology/rainbow_bridge/biz/handler"
@@ -39,6 +40,7 @@ func Register(r *server.Hertz) {
 	r.GET("/api/v1/ai/status", StatusHandler)
 	r.POST("/api/v1/ai/workflows/review", StartReviewWorkflowHandler)
 	r.POST("/api/v1/ai/workflows/diagnose", StartDiagnoseWorkflowHandler)
+	r.POST("/api/v1/ai/workflows/async", StartAsyncWorkflowHandler)
 	r.GET("/api/v1/ai/workflows", ListWorkflowsHandler)
 	r.GET("/api/v1/ai/workflows/:run_id", GetWorkflowHandler)
 	r.POST("/api/v1/ai/workflows/:run_id/approve", ApproveWorkflowHandler)
@@ -64,6 +66,16 @@ func writeOK(c *app.RequestContext, status int, data any) {
 
 func writeErr(c *app.RequestContext, err error) {
 	c.Header("Cache-Control", "no-store")
+	if errors.Is(err, workflow.ErrRunTaken) {
+		msg := err.Error()
+		c.JSON(http.StatusConflict, map[string]any{
+			"code":       http.StatusConflict,
+			"msg":        msg,
+			"error":      msg,
+			"error_type": "RUN_TAKEN",
+		})
+		return
+	}
 	status := consts.StatusInternalServerError
 	errType := "INTERNAL_ERROR"
 	msg := "internal server error"
@@ -157,6 +169,26 @@ func StartDiagnoseWorkflowHandler(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	writeOK(c, consts.StatusOK, res)
+}
+
+// POST /api/v1/ai/workflows/async
+func StartAsyncWorkflowHandler(ctx context.Context, c *app.RequestContext) {
+	eng, err := requireEngine()
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	var req ai.AsyncWorkflowRequest
+	if err := handler.DecodeJSONStrict(c, &req, 2<<20); err != nil {
+		writeErr(c, errors.NewBizErrorWithStatus(40001, http.StatusBadRequest, err.Error()))
+		return
+	}
+	res, err := eng.EnqueueWorkflow(handler.EnrichContext(ctx, c), actorFromCtx(ctx), req)
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	writeOK(c, consts.StatusAccepted, res)
 }
 
 // GET /api/v1/ai/workflows
@@ -349,12 +381,12 @@ func VerifyAuditHandler(ctx context.Context, c *app.RequestContext) {
 // GET /api/v1/audit/health
 func AuditHealthHandler(ctx context.Context, c *app.RequestContext) {
 	resp := map[string]any{
-		"service":       "rainbow-bridge",
-		"base_path":     appBasePath,
-		"ai_enabled":    aiEngine != nil,
+		"service":         "rainbow-bridge",
+		"base_path":       appBasePath,
+		"ai_enabled":      aiEngine != nil,
 		"metrics_enabled": appCfg != nil && appCfg.Observability.Metrics.Enabled,
 		"tracing_enabled": appCfg != nil && appCfg.Observability.Tracing.Enabled,
-		"audit_chain":   audit.VerifyReport{Valid: true},
+		"audit_chain":     audit.VerifyReport{Valid: true},
 	}
 	if aiEngine != nil {
 		resp["ai"] = aiEngine.Status()

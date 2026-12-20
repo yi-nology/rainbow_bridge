@@ -10,10 +10,12 @@ import (
 	"github.com/oagentkit/guardx/injectband"
 	"github.com/oagentkit/guardx/logredact"
 	"github.com/oagentkit/llm"
+	"github.com/oekit/concurrency/breaker"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-runtime/bridge/llmchat"
 	"github.com/yi-nology/goagent-runtime/chat"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	appconfig "github.com/yi-nology/rainbow_bridge/pkg/config"
 )
 
@@ -28,37 +30,47 @@ type ReviewFinding struct {
 
 // ReviewReport is the structured review artifact produced by the review/diagnosis workflow.
 type ReviewReport struct {
-	Mode            string          `json:"mode"` // llm or deterministic
-	Summary         string          `json:"summary"`
-	RiskLevel       string          `json:"risk_level"` // low, medium, high, critical
-	Recommended     string          `json:"recommended_action"` // approve, review_closely, block
-	Findings        []ReviewFinding `json:"findings"`
-	InjectionBlocked int            `json:"injection_neutralized,omitempty"`
+	Mode             string          `json:"mode"` // llm or deterministic
+	Summary          string          `json:"summary"`
+	RiskLevel        string          `json:"risk_level"`         // low, medium, high, critical
+	Recommended      string          `json:"recommended_action"` // approve, review_closely, block
+	Findings         []ReviewFinding `json:"findings"`
+	InjectionBlocked int             `json:"injection_neutralized,omitempty"`
 }
 
-// buildChatModel returns an oagentkit/llm + goagent-runtime/bridge/llmchat adapter when LLM credentials
-// are configured, or nil so callers fall back to the deterministic rule analyzer.
-func buildChatModel(ctx context.Context, cfg appconfig.LLMConfig) (chat.Model, string, error) {
-	if !cfg.LLMConfigured() {
+// buildChatModel returns a resilient (circuit-breaker + SSRF-guarded) oagentkit/llm +
+// goagent-runtime/bridge/llmchat adapter when LLM credentials are configured, or nil so
+// callers fall back to the deterministic rule analyzer.
+func buildChatModel(ctx context.Context, cfg appconfig.AIConfig) (chat.Model, string, error) {
+	if !cfg.LLM.LLMConfigured() {
 		return nil, "deterministic-rules", nil
 	}
+	baseURL := strings.TrimSpace(cfg.LLM.BaseURL)
+	httpClient, guard, err := NewSSRFSafeHTTPClient(cfg.LLM.ParseTimeout(), cfg.AllowPrivateLLM)
+	if err != nil {
+		return nil, "", errors.Wrap(err, "init ssrf-safe llm http client")
+	}
+	if err := guard.CheckURL(baseURL); err != nil {
+		return nil, "", errors.Wrap(err, "llm base_url rejected by urlguard")
+	}
 	prov, err := llm.NewOpenAIProvider(ctx, llm.OpenAIProviderConfig{
-		BaseURL:       strings.TrimSpace(cfg.BaseURL),
-		APIKey:        strings.TrimSpace(cfg.APIKey),
-		Model:         strings.TrimSpace(cfg.Model),
-		Timeout:       cfg.ParseTimeout(),
-		ContextTokens: cfg.TokenBudget,
+		BaseURL:       baseURL,
+		APIKey:        strings.TrimSpace(cfg.LLM.APIKey),
+		Model:         strings.TrimSpace(cfg.LLM.Model),
+		Timeout:       cfg.LLM.ParseTimeout(),
+		ContextTokens: cfg.LLM.TokenBudget,
+		HTTPClient:    httpClient,
 	})
 	if err != nil {
 		return nil, "", errors.Wrap(err, "init oagentkit openai provider")
 	}
-	budget := llm.NewBudget(cfg.TokenBudget)
+	budget := llm.NewBudget(cfg.LLM.TokenBudget)
 	client := llm.NewClient(prov.Model(), prov.ModelName(), budget)
 	cm, err := llmchat.New(client, llmchat.WithStage("rainbow-review"))
 	if err != nil {
 		return nil, "", errors.Wrap(err, "init goagent-runtime llmchat bridge")
 	}
-	return cm, prov.ModelName(), nil
+	return newResilientChatModel(cm, parseResilientChatConfig(cfg)), prov.ModelName(), nil
 }
 
 // fencedConfigPayload builds a prompt with all untrusted config values isolated via guardx/fence
@@ -87,7 +99,13 @@ func runModelOrFallback(ctx context.Context, model chat.Model, mode string, syst
 	if err != nil {
 		logx.Delegating("ai/llm").Warn("LLM call failed, falling back to deterministic review", "mode", mode, logx.ErrKey, err)
 		fb := fallback()
-		fb.Summary = fmt.Sprintf("[LLM 不可用已降级为规则审阅] %s", fb.Summary)
+		if errors.Is(err, breaker.ErrCircuitOpen) {
+			observability.Default().LLMBreakerFallbacks.Inc()
+			observability.Default().SetLLMBreakerState("open")
+			fb.Summary = fmt.Sprintf("[LLM 熔断打开，已快速降级为规则审阅] %s", fb.Summary)
+		} else {
+			fb.Summary = fmt.Sprintf("[LLM 不可用已降级为规则审阅] %s", fb.Summary)
+		}
 		return fb
 	}
 	report, ok := parseReviewReport(resp.Content)

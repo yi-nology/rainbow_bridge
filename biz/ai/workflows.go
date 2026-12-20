@@ -21,6 +21,7 @@ import (
 	"github.com/yi-nology/goagent-runtime/workflow"
 	"github.com/yi-nology/rainbow_bridge/biz/audit"
 	"github.com/yi-nology/rainbow_bridge/biz/model/common"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
 )
 
@@ -79,12 +80,12 @@ func (e *Engine) buildReleaseReviewGraph() (*workflow.Graph, error) {
 			workflow.WithLabel("AI 风险审阅"),
 			workflow.WithDependsOn("collect_diff", "static_lint"),
 			workflow.WithInputs(map[string]workflow.Binding{
-				"diff":      workflow.Bind("collect_diff", "entries"),
-				"lint":      workflow.Bind("static_lint", "report"),
-				"env":       workflow.Bind("collect_diff", "env"),
-				"pipeline":  workflow.Bind("collect_diff", "pipeline"),
-				"base_ver":  workflow.Bind("collect_diff", "base_version"),
-				"tgt_ver":   workflow.Bind("collect_diff", "target_version"),
+				"diff":     workflow.Bind("collect_diff", "entries"),
+				"lint":     workflow.Bind("static_lint", "report"),
+				"env":      workflow.Bind("collect_diff", "env"),
+				"pipeline": workflow.Bind("collect_diff", "pipeline"),
+				"base_ver": workflow.Bind("collect_diff", "base_version"),
+				"tgt_ver":  workflow.Bind("collect_diff", "target_version"),
 			}),
 		),
 		// Step 4: Human-in-the-loop Approval Gate (checkpointed; resumed only after explicit admin approval)
@@ -274,8 +275,8 @@ func (e *Engine) collectReleaseDiff(ctx context.Context, envKey, pipeKey, baseVe
 		return baseVer, targetVer, []DiffEntry{}, nil
 	}
 	cmp, err := e.svc.CompareRelease(ctx, service.ReleaseCompareInput{
-		EnvironmentKey: envKey,
-		PipelineKey:    pipeKey,
+		EnvironmentKey:  envKey,
+		PipelineKey:     pipeKey,
 		BaselineVersion: baseVer,
 		Version:         targetVer,
 	})
@@ -389,10 +390,10 @@ func (e *Engine) runAIReviewWithInputs(ctx context.Context, in workflow.Input) (
 	})
 	finalReport.InjectionBlocked = neutralized
 	return workflow.Values{
-		"summary":    workflow.String(finalReport.Summary),
-		"risk_level": workflow.String(finalReport.RiskLevel),
+		"summary":     workflow.String(finalReport.Summary),
+		"risk_level":  workflow.String(finalReport.RiskLevel),
 		"recommended": workflow.String(finalReport.Recommended),
-		"report":     workflow.MustJSON(finalReport),
+		"report":      workflow.MustJSON(finalReport),
 	}, nil
 }
 
@@ -422,8 +423,9 @@ func (e *Engine) runApplyDraftNode(ctx context.Context, in workflow.Input) (work
 		return nil, errors.Wrap(err, "decode approved patches")
 	}
 
-	// Enforce sideeffect at-most-once idempotency via goagent-kernel/sideeffect + commitgate!
-	runner := sideeffect.NewRunner(e.store.Effects(), e.cfg.ParseReviewTTL())
+	// Enforce sideeffect at-most-once idempotency via goagent-kernel/sideeffect + commitgate
+	// backed by shared GORM storage so concurrent/replayed approvals across Pods never double-apply.
+	runner := sideeffect.NewRunner(e.effects, e.cfg.ParseReviewTTL())
 	results := make([]string, 0, len(patches))
 	for _, patch := range patches {
 		alias := patch.Alias
@@ -479,6 +481,7 @@ func (e *Engine) runApplyDraftNode(ctx context.Context, in workflow.Input) (work
 
 // StartReleaseReview runs the release_review deterministic graph up to human approval or completion.
 func (e *Engine) StartReleaseReview(ctx context.Context, actor string, req ReleaseReviewRequest) (*WorkflowRunResponse, error) {
+	startedAt := e.clock.Now().UTC()
 	envKey := strings.TrimSpace(req.EnvironmentKey)
 	pipeKey := strings.TrimSpace(req.PipelineKey)
 	if envKey == "" || pipeKey == "" {
@@ -514,6 +517,7 @@ func (e *Engine) StartReleaseReview(ctx context.Context, actor string, req Relea
 		PipelineKey:    pipeKey,
 		Scope:          envKey + "/" + pipeKey,
 		Actor:          actor,
+		ReplicaID:      e.replicaID,
 		Status:         contract.StatusRunning,
 		RequestJSON:    string(logredact.RedactJSON(mustMarshal(req))),
 		CreatedAt:      e.clock.Now().UTC(),
@@ -529,18 +533,25 @@ func (e *Engine) StartReleaseReview(ctx context.Context, actor string, req Relea
 		Summary:      fmt.Sprintf("启动发布审阅工作流 %s", runID),
 	})
 
-	res, err := e.reviewEngine.Run(ctx, runID, in)
+	res, err := e.reviewApp.Run(ctx, runID, in)
+	elapsedSec := e.clock.Now().UTC().Sub(startedAt).Seconds()
 	if err != nil {
-		meta.Status = contract.StatusFailed
-		meta.Summary = logredact.Redact(err.Error())
-		e.upsertRunMeta(ctx, meta)
+		if !errors.Is(err, workflow.ErrRunTaken) {
+			meta.Status = contract.StatusFailed
+			meta.Summary = logredact.Redact(err.Error())
+			e.upsertRunMeta(ctx, meta)
+			observability.Default().RecordWorkflowRun("release_review", contract.StatusFailed, elapsedSec)
+		}
 		return nil, errors.Wrap(err, "execute release_review workflow", "run_id", runID)
 	}
-	return e.syncAndFormatResult(ctx, meta, res), nil
+	formatted := e.syncAndFormatResult(ctx, meta, res)
+	observability.Default().RecordWorkflowRun("release_review", formatted.Status, elapsedSec)
+	return formatted, nil
 }
 
 // ApproveWorkflow resumes a waiting_approval workflow with an explicit human decision.
 func (e *Engine) ApproveWorkflow(ctx context.Context, actor, runID, token string, approved bool, note string) (*WorkflowRunResponse, error) {
+	startedAt := e.clock.Now().UTC()
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		return nil, errors.NewBadRequestError("run_id is required")
@@ -557,15 +568,22 @@ func (e *Engine) ApproveWorkflow(ctx context.Context, actor, runID, token string
 	if strings.TrimSpace(token) == "" {
 		return nil, errors.NewBadRequestError("approval token is required")
 	}
-	eng := e.workflowEngineFor(meta.WorkflowType)
-	res, err := eng.Resume(ctx, runID, token, approved, []byte(note))
+	app := e.workflowAppFor(meta.WorkflowType)
+	res, err := app.Resume(ctx, runID, token, approved, []byte(note))
 	if err != nil {
 		return nil, errors.Wrap(err, "resume workflow approval", "run_id", runID)
+	}
+	if approved {
+		observability.Default().ApprovalsTotal.WithLabelValues("approved").Inc()
+	} else {
+		observability.Default().ApprovalsTotal.WithLabelValues("rejected").Inc()
 	}
 	if actor != "" {
 		meta.Actor = actor
 	}
-	return e.syncAndFormatResult(ctx, &meta, res), nil
+	formatted := e.syncAndFormatResult(ctx, &meta, res)
+	observability.Default().RecordWorkflowRun(meta.WorkflowType, formatted.Status, e.clock.Now().UTC().Sub(startedAt).Seconds())
+	return formatted, nil
 }
 
 // CancelWorkflow submits a controlplane cancel command against a running/waiting workflow.
@@ -608,6 +626,7 @@ func (e *Engine) CancelWorkflow(ctx context.Context, actor, runID, reason string
 
 // StartDriftDiagnosis runs the drift_diagnosis workflow to analyze config drift and root causes.
 func (e *Engine) StartDriftDiagnosis(ctx context.Context, actor string, req DriftDiagnosisRequest) (*WorkflowRunResponse, error) {
+	startedAt := e.clock.Now().UTC()
 	envKey := strings.TrimSpace(req.EnvironmentKey)
 	pipeKey := strings.TrimSpace(req.PipelineKey)
 	if envKey == "" || pipeKey == "" {
@@ -619,13 +638,13 @@ func (e *Engine) StartDriftDiagnosis(ctx context.Context, actor string, req Drif
 		actor = "admin"
 	}
 	in := workflow.Values{
-		"run_id":              workflow.String(runID),
-		"actor":               workflow.String(actor),
-		"environment_key":     workflow.String(envKey),
-		"pipeline_key":        workflow.String(pipeKey),
+		"run_id":               workflow.String(runID),
+		"actor":                workflow.String(actor),
+		"environment_key":      workflow.String(envKey),
+		"pipeline_key":         workflow.String(pipeKey),
 		"base_environment_key": workflow.String(strings.TrimSpace(req.BaseEnvironmentKey)),
-		"base_pipeline_key":   workflow.String(strings.TrimSpace(req.BasePipelineKey)),
-		"target_version":      workflow.String(strings.TrimSpace(req.TargetVersion)),
+		"base_pipeline_key":    workflow.String(strings.TrimSpace(req.BasePipelineKey)),
+		"target_version":       workflow.String(strings.TrimSpace(req.TargetVersion)),
 	}
 	meta := &WorkflowRunMeta{
 		RunID:          runID,
@@ -634,6 +653,7 @@ func (e *Engine) StartDriftDiagnosis(ctx context.Context, actor string, req Drif
 		PipelineKey:    pipeKey,
 		Scope:          envKey + "/" + pipeKey,
 		Actor:          actor,
+		ReplicaID:      e.replicaID,
 		Status:         contract.StatusRunning,
 		RequestJSON:    string(logredact.RedactJSON(mustMarshal(req))),
 		CreatedAt:      e.clock.Now().UTC(),
@@ -649,21 +669,27 @@ func (e *Engine) StartDriftDiagnosis(ctx context.Context, actor string, req Drif
 		Summary:      fmt.Sprintf("启动配置漂移诊断工作流 %s", runID),
 	})
 
-	res, err := e.diagnoseEngine.Run(ctx, runID, in)
+	res, err := e.diagnoseApp.Run(ctx, runID, in)
+	elapsedSec := e.clock.Now().UTC().Sub(startedAt).Seconds()
 	if err != nil {
-		meta.Status = contract.StatusFailed
-		meta.Summary = logredact.Redact(err.Error())
-		e.upsertRunMeta(ctx, meta)
+		if !errors.Is(err, workflow.ErrRunTaken) {
+			meta.Status = contract.StatusFailed
+			meta.Summary = logredact.Redact(err.Error())
+			e.upsertRunMeta(ctx, meta)
+			observability.Default().RecordWorkflowRun("drift_diagnosis", contract.StatusFailed, elapsedSec)
+		}
 		return nil, errors.Wrap(err, "execute drift_diagnosis workflow", "run_id", runID)
 	}
-	return e.syncAndFormatResult(ctx, meta, res), nil
+	formatted := e.syncAndFormatResult(ctx, meta, res)
+	observability.Default().RecordWorkflowRun("drift_diagnosis", formatted.Status, elapsedSec)
+	return formatted, nil
 }
 
-func (e *Engine) workflowEngineFor(wfType string) *workflow.Engine {
+func (e *Engine) workflowAppFor(wfType string) *runtime.WorkflowApp {
 	if wfType == "drift_diagnosis" {
-		return e.diagnoseEngine
+		return e.diagnoseApp
 	}
-	return e.reviewEngine
+	return e.reviewApp
 }
 
 func (e *Engine) syncAndFormatResult(ctx context.Context, meta *WorkflowRunMeta, res *workflow.Result) *WorkflowRunResponse {
@@ -766,15 +792,15 @@ func (e *Engine) RunAgentSession(ctx context.Context, actor, sessionID, message 
 		Detail:       map[string]any{"status": res.Status, "rounds": res.Rounds, "tool_calls": res.ToolCalls, "paused": res.Paused},
 	})
 	return map[string]any{
-		"session_id":       sessionID,
-		"status":           res.Status,
-		"final":            logredact.Redact(res.Final),
-		"rounds":           res.Rounds,
-		"tool_calls":       res.ToolCalls,
-		"paused":           res.Paused,
-		"pending_call_id":  res.PendingCallID,
-		"uncertain":        res.Uncertain,
-		"usage":            e.traces.UsageSummary(sessionID),
+		"session_id":      sessionID,
+		"status":          res.Status,
+		"final":           logredact.Redact(res.Final),
+		"rounds":          res.Rounds,
+		"tool_calls":      res.ToolCalls,
+		"paused":          res.Paused,
+		"pending_call_id": res.PendingCallID,
+		"uncertain":       res.Uncertain,
+		"usage":           e.traces.UsageSummary(sessionID),
 	}, nil
 }
 
@@ -813,7 +839,11 @@ func (e *Engine) ControlAgentSession(ctx context.Context, actor, sessionID strin
 			req.Command.ExpectedGeneration = st.Version
 		}
 	}
-	dec, err := e.control.Submit(ctx, req, control.SubmitOptions{Terminal: contract.IsTerminalStatus(contract.StatusRunning)})
+	terminal := false
+	if st, sErr := e.control.State(ctx, sessionID); sErr == nil {
+		terminal = st.Cancelled
+	}
+	dec, err := e.control.Submit(ctx, req, control.SubmitOptions{Terminal: terminal})
 	if err != nil {
 		return dec, err
 	}
@@ -830,11 +860,11 @@ func (e *Engine) ControlAgentSession(ctx context.Context, actor, sessionID strin
 func (e *Engine) buildGovernedTools() []pipeline.Tool {
 	return []pipeline.Tool{
 		{
-			Name:        "list_environments",
-			Description: "列出当前 Rainbow Bridge 的所有环境与渠道范围",
-			Safe:        true,
+			Name:          "list_environments",
+			Description:   "列出当前 Rainbow Bridge 的所有环境与渠道范围",
+			Safe:          true,
 			NeedsApproval: false,
-			Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
+			Parameters:    json.RawMessage(`{"type":"object","properties":{}}`),
 			Handler: func(ctx context.Context, _ []byte) (string, error) {
 				adminCtx := service.WithAdminIdentity(ctx, service.AnonymousAdmin())
 				ov, err := e.svc.GetRuntimeOverview(adminCtx)
@@ -845,11 +875,11 @@ func (e *Engine) buildGovernedTools() []pipeline.Tool {
 			},
 		},
 		{
-			Name:         "list_configs",
-			Description:  "读取指定环境与渠道下的全部配置项列表",
-			Safe:         true,
+			Name:          "list_configs",
+			Description:   "读取指定环境与渠道下的全部配置项列表",
+			Safe:          true,
 			NeedsApproval: false,
-			Parameters:   json.RawMessage(`{"type":"object","properties":{"environment_key":{"type":"string"},"pipeline_key":{"type":"string"}},"required":["environment_key","pipeline_key"]}`),
+			Parameters:    json.RawMessage(`{"type":"object","properties":{"environment_key":{"type":"string"},"pipeline_key":{"type":"string"}},"required":["environment_key","pipeline_key"]}`),
 			Handler: func(ctx context.Context, args []byte) (string, error) {
 				var p struct {
 					EnvironmentKey string `json:"environment_key"`
@@ -868,11 +898,11 @@ func (e *Engine) buildGovernedTools() []pipeline.Tool {
 			},
 		},
 		{
-			Name:         "inspect_config_risks",
-			Description:  "对指定环境与渠道的当前配置执行静态风险质检（JSON/颜色/链接/资源引用）",
-			Safe:         true,
+			Name:          "inspect_config_risks",
+			Description:   "对指定环境与渠道的当前配置执行静态风险质检（JSON/颜色/链接/资源引用）",
+			Safe:          true,
 			NeedsApproval: false,
-			Parameters:   json.RawMessage(`{"type":"object","properties":{"environment_key":{"type":"string"},"pipeline_key":{"type":"string"}},"required":["environment_key","pipeline_key"]}`),
+			Parameters:    json.RawMessage(`{"type":"object","properties":{"environment_key":{"type":"string"},"pipeline_key":{"type":"string"}},"required":["environment_key","pipeline_key"]}`),
 			Handler: func(ctx context.Context, args []byte) (string, error) {
 				var p struct {
 					EnvironmentKey string `json:"environment_key"`
@@ -890,11 +920,11 @@ func (e *Engine) buildGovernedTools() []pipeline.Tool {
 			},
 		},
 		{
-			Name:         "apply_config_draft",
-			Description:  "将经审批的配置变更写入指定环境与渠道的编辑区草稿（不影响当前生效版本）",
-			Safe:         false,
+			Name:          "apply_config_draft",
+			Description:   "将经审批的配置变更写入指定环境与渠道的编辑区草稿（不影响当前生效版本）",
+			Safe:          false,
 			NeedsApproval: true,
-			Parameters:   json.RawMessage(`{"type":"object","properties":{"environment_key":{"type":"string"},"pipeline_key":{"type":"string"},"alias":{"type":"string"},"content":{"type":"string"},"type":{"type:string"}},"required":["environment_key","pipeline_key","alias","content"]}`),
+			Parameters:    json.RawMessage(`{"type":"object","properties":{"environment_key":{"type":"string"},"pipeline_key":{"type":"string"},"alias":{"type":"string"},"content":{"type":"string"},"type":{"type:string"}},"required":["environment_key","pipeline_key","alias","content"]}`),
 			IdempotencyKey: func(_ context.Context, args []byte) (string, error) {
 				var p struct {
 					EnvironmentKey string `json:"environment_key"`

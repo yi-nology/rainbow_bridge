@@ -178,10 +178,10 @@ func LintConfigEntries(entries []DiffEntry) ReviewReport {
 
 		if refs := assetURIPattern.FindAllStringSubmatch(val, -1); len(refs) > 0 {
 			report.Findings = append(report.Findings, ReviewFinding{
-				Severity:   "info",
-				Category:   "asset_ref",
-				Alias:      entry.Alias,
-				Message:    fmt.Sprintf("检测到 %d 个受管资源引用（asset://），发布快照将自动固定对应资源版本", len(refs)),
+				Severity: "info",
+				Category: "asset_ref",
+				Alias:    entry.Alias,
+				Message:  fmt.Sprintf("检测到 %d 个受管资源引用（asset://），发布快照将自动固定对应资源版本", len(refs)),
 			})
 		}
 	}

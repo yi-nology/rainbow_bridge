@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	configLog      = logx.Delegating("service/config")
+	configLog       = logx.Delegating("service/config")
 	configMapFlight singleflight.Flight[[]model.Config]
 )
 
@@ -122,10 +122,10 @@ func (l *Logic) GetConfig(ctx context.Context, environmentKey, pipelineKey, reso
 		return nil, err
 	}
 	cacheKey := redis.GenerateScopedConfigKey(scopeID, resourceKey)
-	var cachedConfig model.Config
-	found, err := redis.Get(ctx, l.redisClient, cacheKey, &cachedConfig)
-	if err == nil && found && configdb.ValidEditRevision(cachedConfig.EditRevision) {
-		return &cachedConfig, nil
+	if l.cache != nil {
+		if cached, ok := l.cache.GetEntry(ctx, cacheKey); ok && configdb.ValidEditRevision(cached.EditRevision) {
+			return cached, nil
+		}
 	}
 	cfg, err := l.configDAO.GetByScopeAndResourceKey(ctx, l.db, scopeID, resourceKey)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -135,8 +135,10 @@ func (l *Logic) GetConfig(ctx context.Context, environmentKey, pipelineKey, reso
 		return nil, err
 	}
 	cfg.ScopeID = scopeID
-	if err := redis.Set(ctx, l.redisClient, cacheKey, cfg, time.Hour); err != nil {
-		configLog.CtxWarn(ctx, "failed to cache config", "key", cacheKey, logx.ErrKey, err)
+	if l.cache != nil {
+		if err := l.cache.PutEntry(ctx, cacheKey, cfg, time.Hour); err != nil {
+			configLog.CtxWarn(ctx, "failed to cache config", "key", cacheKey, logx.ErrKey, err)
+		}
 	}
 	return cfg, nil
 }
@@ -148,10 +150,10 @@ func (l *Logic) ListConfigs(ctx context.Context, environmentKey, pipelineKey, mi
 	}
 	cacheKey := fmt.Sprintf("%s:%s:%s:%s:%t", redis.GenerateScopedConfigListPrefix(scopeID),
 		minVersion, maxVersion, resourceType, latestOnly)
-	var cachedConfigs []model.Config
-	found, err := redis.Get(ctx, l.redisClient, cacheKey, &cachedConfigs)
-	if err == nil && found && validConfigRevisions(cachedConfigs) {
-		return cachedConfigs, nil
+	if l.cache != nil {
+		if cachedConfigs, ok := l.cache.GetList(ctx, l.cache.listL1, cacheKey); ok && validConfigRevisions(cachedConfigs) {
+			return cachedConfigs, nil
+		}
 	}
 	var configs []model.Config
 	if latestOnly {
@@ -165,8 +167,10 @@ func (l *Logic) ListConfigs(ctx context.Context, environmentKey, pipelineKey, mi
 	for i := range configs {
 		configs[i].ScopeID = scopeID
 	}
-	if err := redis.Set(ctx, l.redisClient, cacheKey, configs, 30*time.Minute); err != nil {
-		configLog.CtxWarn(ctx, "failed to cache config list", "key", cacheKey, logx.ErrKey, err)
+	if l.cache != nil {
+		if err := l.cache.PutList(ctx, l.cache.listL1, cacheKey, configs, 30*time.Minute); err != nil {
+			configLog.CtxWarn(ctx, "failed to cache config list", "key", cacheKey, logx.ErrKey, err)
+		}
 	}
 	return configs, nil
 }
@@ -182,17 +186,19 @@ func (l *Logic) ListConfigsAsMap(ctx context.Context, environmentKey, pipelineKe
 	}
 	cacheKey := redis.GenerateScopedConfigMapKey(scopeID)
 	loadScopeConfigs := func(loadCtx context.Context) ([]model.Config, error) {
-		var raw []model.Config
-		found, cacheErr := redis.Get(loadCtx, l.redisClient, cacheKey, &raw)
-		if cacheErr == nil && found {
-			return raw, nil
+		if l.cache != nil {
+			if raw, ok := l.cache.GetList(loadCtx, l.cache.mapL1, cacheKey); ok {
+				return raw, nil
+			}
 		}
 		data, dbErr := l.configDAO.ListByScopeWithFilter(loadCtx, l.db, scopeID, "", 0, 0)
 		if dbErr != nil {
 			return nil, dbErr
 		}
-		if err := redis.Set(context.WithoutCancel(loadCtx), l.redisClient, cacheKey, data, time.Hour); err != nil {
-			configLog.CtxWarn(loadCtx, "failed to cache raw config list", "key", cacheKey, logx.ErrKey, err)
+		if l.cache != nil {
+			if err := l.cache.PutList(context.WithoutCancel(loadCtx), l.cache.mapL1, cacheKey, data, time.Hour); err != nil {
+				configLog.CtxWarn(loadCtx, "failed to cache raw config list", "key", cacheKey, logx.ErrKey, err)
+			}
 		}
 		return data, nil
 	}

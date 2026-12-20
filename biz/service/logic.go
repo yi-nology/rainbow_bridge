@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 
 	"github.com/redis/go-redis/v9"
@@ -18,6 +19,7 @@ var (
 type Logic struct {
 	db              *gorm.DB
 	redisClient     *redis.Client
+	cache           *TwoLevelConfigCache
 	configDAO       *db.ConfigDAO
 	assetDAO        *db.AssetDAO
 	environmentDAO  *db.EnvironmentDAO
@@ -32,9 +34,11 @@ type Logic struct {
 }
 
 func NewLogic(dbConn *gorm.DB, redisClient *redis.Client) *Logic {
+	tlCache, _ := NewTwoLevelConfigCache(context.Background(), redisClient, "")
 	return &Logic{
 		db:             dbConn,
 		redisClient:    redisClient,
+		cache:          tlCache,
 		configDAO:      db.NewConfigDAO(),
 		assetDAO:       db.NewAssetDAO(),
 		environmentDAO: db.NewEnvironmentDAO(),

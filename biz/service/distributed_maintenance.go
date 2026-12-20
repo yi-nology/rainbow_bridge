@@ -19,6 +19,23 @@ func (s *Service) CloseDistributedControl() {
 		}
 	}
 }
+
+// CloseCache stops two-level cache Pub/Sub subscriptions and closes L1 caches.
+// Must be called BEFORE closing the underlying Redis client.
+func (s *Service) CloseCache(ctx context.Context) error {
+	if s == nil || s.logic == nil || s.logic.cache == nil {
+		return nil
+	}
+	return s.logic.cache.Close(ctx)
+}
+
+// CacheStats returns L1/L2 hit and cross-replica invalidation metrics.
+func (s *Service) CacheStats() CacheStats {
+	if s == nil || s.logic == nil || s.logic.cache == nil {
+		return CacheStats{Mode: "db-only"}
+	}
+	return s.logic.cache.Stats()
+}
 func (s *Service) TrackDistributedRequest() func() { return s.control.Track() }
 func (s *Service) DistributedInFlight() int64      { return s.control.InFlight() }
 

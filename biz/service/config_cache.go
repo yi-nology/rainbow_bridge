@@ -22,6 +22,10 @@ func (l *Logic) invalidateConfigCaches(ctx context.Context, configs []model.Conf
 	defer cancel()
 	scopes := make(map[[2]string]bool)
 	identities := make(map[string]bool)
+	exactKeys := make([]string, 0, len(configs)*3+4)
+	patterns := make([]string, 0, len(configs)+2)
+	broadcastPrefixes := make([]string, 0, len(identities)+len(scopes))
+
 	for _, cfg := range configs {
 		// Writers pass the identity captured inside their transaction. Never
 		// resolve a missing ID by a business key after commit: it may be a new generation.
@@ -29,37 +33,41 @@ func (l *Logic) invalidateConfigCaches(ctx context.Context, configs []model.Conf
 			configLog.CtxWarn(ctx, "config write committed; cache invalidation missing scope identity", "resource_key", cfg.ResourceKey)
 		} else {
 			identities[cfg.ScopeID] = true
-			key := redis.GenerateScopedConfigKey(cfg.ScopeID, cfg.ResourceKey)
-			if err := redis.Delete(ctx, l.redisClient, key); err != nil {
-				configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "key", key, "resource_key", cfg.ResourceKey, "err", err)
-			}
+			exactKeys = append(exactKeys, redis.GenerateScopedConfigKey(cfg.ScopeID, cfg.ResourceKey))
 		}
-		keys := []string{redis.GenerateConfigKey(cfg.EnvironmentKey, cfg.PipelineKey, cfg.ResourceKey), fmt.Sprintf("rainbow_bridge:config:key:%s", cfg.ResourceKey)}
-		for _, key := range keys {
-			if err := redis.Delete(ctx, l.redisClient, key); err != nil {
-				configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "key", key, "resource_key", cfg.ResourceKey, "err", err)
-			}
-		}
+		exactKeys = append(exactKeys,
+			redis.GenerateConfigKey(cfg.EnvironmentKey, cfg.PipelineKey, cfg.ResourceKey),
+			fmt.Sprintf("rainbow_bridge:config:key:%s", cfg.ResourceKey),
+		)
 		scopes[[2]string{cfg.EnvironmentKey, cfg.PipelineKey}] = true
 	}
 	for scopeID := range identities {
-		pattern := configCacheGlobEscaper.Replace(redis.GenerateScopedConfigListPrefix(scopeID)) + ":*"
-		if err := redis.DeleteByPatternScan(ctx, l.redisClient, pattern); err != nil {
-			configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "pattern", pattern, "err", err)
-		}
-		key := redis.GenerateScopedConfigMapKey(scopeID)
+		listPfx := redis.GenerateScopedConfigListPrefix(scopeID)
+		patterns = append(patterns, configCacheGlobEscaper.Replace(listPfx)+":*")
+		exactKeys = append(exactKeys, redis.GenerateScopedConfigMapKey(scopeID))
+		broadcastPrefixes = append(broadcastPrefixes, listPfx+":", redis.GenerateScopedConfigMapKey(scopeID))
+	}
+	for scope := range scopes {
+		listPfx := fmt.Sprintf("rainbow_bridge:config:list:%s:%s:", configCacheGlobEscaper.Replace(scope[0]), configCacheGlobEscaper.Replace(scope[1]))
+		patterns = append(patterns, listPfx+"*")
+		mapKey := redis.GenerateConfigMapKey(scope[0], scope[1])
+		exactKeys = append(exactKeys, mapKey)
+		broadcastPrefixes = append(broadcastPrefixes, listPfx, mapKey)
+	}
+
+	if l.cache != nil {
+		l.cache.Invalidate(ctx, exactKeys, patterns, exactKeys, broadcastPrefixes)
+		return
+	}
+
+	for _, key := range exactKeys {
 		if err := redis.Delete(ctx, l.redisClient, key); err != nil {
 			configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "key", key, "err", err)
 		}
 	}
-	for scope := range scopes {
-		pattern := fmt.Sprintf("rainbow_bridge:config:list:%s:%s:*", configCacheGlobEscaper.Replace(scope[0]), configCacheGlobEscaper.Replace(scope[1]))
+	for _, pattern := range patterns {
 		if err := redis.DeleteByPatternScan(ctx, l.redisClient, pattern); err != nil {
 			configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "pattern", pattern, "err", err)
-		}
-		key := redis.GenerateConfigMapKey(scope[0], scope[1])
-		if err := redis.Delete(ctx, l.redisClient, key); err != nil {
-			configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "key", key, "err", err)
 		}
 	}
 }
@@ -73,12 +81,28 @@ func (l *Logic) invalidateScopeCaches(ctx context.Context, scopeID, environmentK
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	listScopedPfx := redis.GenerateScopedConfigListPrefix(scopeID) + ":"
+	listEnvPfx := configCacheGlobEscaper.Replace(redis.GenerateConfigListKey(environmentKey, pipelineKey)) + ":"
 	patterns := []string{
-		redis.GenerateScopedConfigListPrefix(scopeID) + ":*",
+		listScopedPfx + "*",
 		redis.GenerateScopedConfigKey(scopeID, "*"),
-		configCacheGlobEscaper.Replace(redis.GenerateConfigListKey(environmentKey, pipelineKey)) + ":*",
+		listEnvPfx + "*",
 		fmt.Sprintf("rainbow_bridge:config:%s:%s:*",
 			configCacheGlobEscaper.Replace(environmentKey), configCacheGlobEscaper.Replace(pipelineKey)),
+	}
+	exactKeys := []string{
+		redis.GenerateScopedConfigMapKey(scopeID),
+		redis.GenerateConfigMapKey(environmentKey, pipelineKey),
+	}
+	broadcastPrefixes := []string{
+		listScopedPfx,
+		redis.GenerateScopedConfigMapKey(scopeID),
+		listEnvPfx,
+		redis.GenerateConfigMapKey(environmentKey, pipelineKey),
+	}
+	if l.cache != nil {
+		l.cache.Invalidate(ctx, exactKeys, patterns, exactKeys, broadcastPrefixes)
+		return
 	}
 	for _, pattern := range patterns {
 		// Same bounded-SCAN discipline as invalidateConfigCaches: the Redis
@@ -88,10 +112,9 @@ func (l *Logic) invalidateScopeCaches(ctx context.Context, scopeID, environmentK
 			configLog.CtxWarn(ctx, "scope delete committed; cache invalidation failed", "pattern", pattern, "err", err)
 		}
 	}
-	if err := redis.Delete(ctx, l.redisClient, redis.GenerateScopedConfigMapKey(scopeID)); err != nil {
-		configLog.CtxWarn(ctx, "scope delete committed; cache invalidation failed", "key", redis.GenerateScopedConfigMapKey(scopeID), "err", err)
-	}
-	if err := redis.Delete(ctx, l.redisClient, redis.GenerateConfigMapKey(environmentKey, pipelineKey)); err != nil {
-		configLog.CtxWarn(ctx, "scope delete committed; cache invalidation failed", "key", redis.GenerateConfigMapKey(environmentKey, pipelineKey), "err", err)
+	for _, key := range exactKeys {
+		if err := redis.Delete(ctx, l.redisClient, key); err != nil {
+			configLog.CtxWarn(ctx, "scope delete committed; cache invalidation failed", "key", key, "err", err)
+		}
 	}
 }

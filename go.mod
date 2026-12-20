@@ -12,10 +12,12 @@ require (
 	github.com/oagentkit/guardx v0.34.0
 	github.com/oagentkit/llm v0.27.4
 	github.com/oagentkit/obs v0.12.0
+	github.com/oagentkit/queue v0.13.3
 	github.com/oagentkit/toolgate v0.19.0
 	github.com/oekit/bootstrap v0.9.2
 	github.com/oekit/concurrency v0.51.0
 	github.com/oekit/core v0.23.1
+	github.com/oekit/data v0.28.1
 	github.com/oekit/hertz v0.19.3
 	github.com/oekit/hertz/health/redischeck v0.1.2
 	github.com/oekit/hertz/hertzotel v0.1.3
@@ -61,7 +63,6 @@ require (
 	github.com/eino-contrib/jsonschema v1.0.3 // indirect
 	github.com/evanphx/json-patch v0.5.2 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
-	github.com/glebarez/go-sqlite v1.23.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/goph/emperror v0.17.2 // indirect

@@ -9,6 +9,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/google/uuid"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
 )
 
@@ -93,6 +94,17 @@ type activeRuntimeResponseJSON struct {
 
 // writeRuntimeConfig 输出旧字段 + 快照元数据,并带上与正文一致的版本响应头。
 func writeRuntimeConfig(c *app.RequestContext, data *service.ReleaseRuntimeConfig, contentMode service.RuntimeContentMode) {
+	etag := service.ReleaseRuntimeETag(data, contentMode)
+	c.Header("Cache-Control", "no-store")
+	c.Header("ETag", etag)
+	c.Header("X-Rainbow-Snapshot-Id", data.SnapshotID)
+	c.Header("X-Rainbow-Version", data.Version)
+	if service.ETagMatchesIfNoneMatch(string(c.GetHeader("If-None-Match")), etag) {
+		observability.Default().Runtime304Total.Inc()
+		c.SetStatusCode(consts.StatusNotModified)
+		c.Response.ResetBody()
+		return
+	}
 	configs := make([]activeRuntimeConfigJSON, 0, len(data.Configs))
 	for _, cfg := range data.Configs {
 		configs = append(configs, activeRuntimeConfigJSON{
@@ -113,9 +125,6 @@ func writeRuntimeConfig(c *app.RequestContext, data *service.ReleaseRuntimeConfi
 	if data.ActiveRevision != nil {
 		activeRevision = strconv.FormatInt(*data.ActiveRevision, 10)
 	}
-	c.Header("Cache-Control", "no-store")
-	c.Header("X-Rainbow-Snapshot-Id", data.SnapshotID)
-	c.Header("X-Rainbow-Version", data.Version)
 	c.JSON(consts.StatusOK, activeRuntimeResponseJSON{
 		Code:  consts.StatusOK,
 		Msg:   "OK",

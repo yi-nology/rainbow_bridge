@@ -457,6 +457,11 @@ func TestSnapshotHistoryIgnoresGlobalBackendAndRejectsUnknown(t *testing.T) {
 	fixture.mu.Lock()
 	delete(fixture.objects, row.StoragePrefix+"manifest.json")
 	fixture.mu.Unlock()
+	// Advance past the 30s immutable snapshot cache TTL so RuntimeRelease re-verifies S3.
+	if f.svc.runtimeSnapshots != nil {
+		base := time.Now().UTC()
+		f.svc.runtimeSnapshots.now = func() time.Time { return base.Add(releaseSnapshotCacheTTL + time.Second) }
+	}
 	if _, err := f.svc.RuntimeRelease(adminTestContext(), "qa_prod", "main", strPtr("v1")); err == nil {
 		t.Fatal("missing remote manifest fell back to original/local")
 	}

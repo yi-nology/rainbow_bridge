@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/yi-nology/rainbow_bridge/biz/handler"
 	"github.com/yi-nology/rainbow_bridge/biz/model/release"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
 )
 
@@ -264,7 +265,17 @@ func RuntimeRelease(ctx context.Context, c *app.RequestContext) {
 		writeRuntimeError(c, err)
 		return
 	}
+	etag := service.ReleaseRuntimeETag(data, contentMode)
 	c.Header("Cache-Control", "no-store")
+	c.Header("ETag", etag)
+	c.Header("X-Rainbow-Snapshot-Id", data.SnapshotID)
+	c.Header("X-Rainbow-Version", data.Version)
+	if service.ETagMatchesIfNoneMatch(string(c.GetHeader("If-None-Match")), etag) {
+		observability.Default().Runtime304Total.Inc()
+		c.SetStatusCode(consts.StatusNotModified)
+		c.Response.ResetBody()
+		return
+	}
 	c.JSON(consts.StatusOK, &runtimeReleaseResponseJSON{
 		Code: consts.StatusOK,
 		Msg:  "OK",

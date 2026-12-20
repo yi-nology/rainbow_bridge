@@ -7,6 +7,7 @@ import (
 
 	"github.com/yi-nology/rainbow_bridge/biz/dal/db"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 )
 
 // releaseReadPauseHookForTest 仅测试使用:读取生效版本时,在解析到版本行之后、
@@ -91,6 +92,22 @@ func (s *Service) RuntimeReleaseWithScope(ctx context.Context, environmentKey, p
 		}
 		return nil, releaseVersionDeletedError()
 	}
+	var now time.Time
+	if s.runtimeSnapshots != nil && releaseReadPauseHookForTest == nil {
+		now = s.runtimeSnapshots.currentTime()
+		if cached := s.runtimeSnapshots.get(
+			versionRow.SnapshotID,
+			scope.ScopeID,
+			versionRow.PayloadSha256,
+			versionRow.ManifestSha256,
+			versionRow.StorageBackend,
+			versionRow.StorageBucket,
+			now,
+		); cached != nil {
+			observability.Default().RuntimeSnapshotHits.Inc()
+			return cached.materialize(activatedAt, selection, activeRevision), nil
+		}
+	}
 	storage, err := s.snapshotStore(ctx, s.logic, versionRow)
 	if err != nil {
 		return nil, err
@@ -116,7 +133,7 @@ func (s *Service) RuntimeReleaseWithScope(ctx context.Context, environmentKey, p
 			Content: content, Remark: cfg.Remark, IsPerm: cfg.IsPerm, Description: cfg.Description,
 		})
 	}
-	return &ReleaseRuntimeConfig{
+	result := &ReleaseRuntimeConfig{
 		ScopeID:              scope.ScopeID,
 		ActivatedAt:          activatedAt,
 		SnapshotID:           versionRow.SnapshotID,
@@ -130,7 +147,12 @@ func (s *Service) RuntimeReleaseWithScope(ctx context.Context, environmentKey, p
 		PipelineName:         payload.Scope.PipelineName,
 		Configs:              configs,
 		ActiveRevision:       activeRevision,
-	}, nil
+	}
+	if s.runtimeSnapshots != nil && releaseReadPauseHookForTest == nil {
+		now = s.runtimeSnapshots.currentTime()
+		s.runtimeSnapshots.put(newReleaseSnapshotTemplate(result, versionRow.ManifestSha256, versionRow.StorageBackend, versionRow.StorageBucket, now), now)
+	}
+	return result, nil
 }
 
 // verifyReleaseReadIntegrity checks payload/manifest and referenced resource hashes.

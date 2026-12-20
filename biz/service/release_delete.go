@@ -125,7 +125,13 @@ func (s *Service) DeleteRelease(ctx context.Context, input ReleaseDeleteInput) (
 		result = releaseDeleteResultFrom(event, false)
 		return nil
 	})
-	return result, err
+	if err != nil {
+		return result, err
+	}
+	if s.runtimeSnapshots != nil && result != nil {
+		s.runtimeSnapshots.delete(snapshotID)
+	}
+	return result, nil
 }
 
 func releaseDeleteResultFrom(event *model.ConfigReleaseEvent, replayed bool) *ReleaseDeleteResult {

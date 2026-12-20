@@ -31,7 +31,7 @@ func (s *Service) AddEnvironment(ctx context.Context, env *envpb.Environment) er
 		SortOrder:       int(env.GetSortOrder()),
 		IsActive:        env.GetIsActive(),
 	}
-	return s.withWriteGate(ctx, func(gateCtx context.Context, txLogic *Logic, _ *gorm.DB) error {
+	err := s.withWriteGate(ctx, func(gateCtx context.Context, txLogic *Logic, _ *gorm.DB) error {
 		exists, err := txLogic.environmentDAO.ExistsByKey(gateCtx, txLogic.db, entity.EnvironmentKey)
 		if err != nil {
 			return err
@@ -57,6 +57,10 @@ func (s *Service) AddEnvironment(ctx context.Context, env *envpb.Environment) er
 		}
 		return txLogic.ensurePipelineStateExists(gateCtx, entity.EnvironmentKey, defaultPipeline.PipelineKey)
 	})
+	if err == nil && s.logic != nil {
+		s.logic.invalidateEnvBindings(context.WithoutCancel(ctx), entity.EnvironmentKey)
+	}
+	return err
 }
 
 // UpdateEnvironment updates the live generation selected by expected id.

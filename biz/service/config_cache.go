@@ -6,11 +6,39 @@ import (
 	"strings"
 	"time"
 
+	configdb "github.com/yi-nology/rainbow_bridge/biz/dal/db"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/pkg/redis"
 )
 
 var configCacheGlobEscaper = strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[", "]", "\\]")
+
+func (l *Logic) activeScopeID(ctx context.Context, environmentKey, pipelineKey string) (string, error) {
+	if l.cache == nil {
+		return configdb.ActiveScopeID(ctx, l.db, environmentKey, pipelineKey)
+	}
+	return l.cache.ResolveScopeID(ctx, environmentKey, pipelineKey, func(loadCtx context.Context) (string, error) {
+		return configdb.ActiveScopeID(loadCtx, l.db, environmentKey, pipelineKey)
+	})
+}
+
+func (l *Logic) invalidateScopeBinding(ctx context.Context, environmentKey, pipelineKey string) {
+	if l == nil || l.cache == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	l.cache.InvalidateScopeBindings(ctx, environmentKey, pipelineKey)
+}
+
+func (l *Logic) invalidateEnvBindings(ctx context.Context, environmentKey string) {
+	if l == nil || l.cache == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	l.cache.InvalidateEnvBindings(ctx, environmentKey)
+}
 
 // Shared by ordinary config writes and committed imports. Cache errors cannot
 // undo a successful database write.
@@ -102,6 +130,7 @@ func (l *Logic) invalidateScopeCaches(ctx context.Context, scopeID, environmentK
 	}
 	if l.cache != nil {
 		l.cache.Invalidate(ctx, exactKeys, patterns, exactKeys, broadcastPrefixes)
+		l.cache.InvalidateScopeBindings(ctx, environmentKey, pipelineKey)
 		return
 	}
 	for _, pattern := range patterns {

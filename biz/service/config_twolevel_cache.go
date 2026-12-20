@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/singleflight"
 	"github.com/oekit/data/twolevel"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/cache"
@@ -55,10 +56,12 @@ type TwoLevelConfigCache struct {
 	bus      *twolevel.Bus
 	channel  string
 
-	entryL1    *cache.LocalCache[model.Config]
-	entryCache *twolevel.TwoLevelCache[model.Config]
-	listL1     *indexedSliceL1
-	mapL1      *indexedSliceL1
+	entryL1     *cache.LocalCache[model.Config]
+	entryCache  *twolevel.TwoLevelCache[model.Config]
+	listL1      *indexedSliceL1
+	mapL1       *indexedSliceL1
+	scopeL1     *indexedStringL1
+	scopeFlight *singleflight.Flight[string]
 
 	subMu     sync.Mutex
 	subCancel context.CancelFunc
@@ -72,6 +75,103 @@ type TwoLevelConfigCache struct {
 	broadcastsSent atomic.Uint64
 	broadcastsRecv atomic.Uint64
 	evictions      atomic.Uint64
+}
+
+const scopeBindingPrefix = "scope:"
+
+func scopeBindingCacheKey(envKey, pipeKey string) string {
+	return envKey + "\x00" + pipeKey
+}
+
+func scopeBindingBroadcastKey(envKey, pipeKey string) string {
+	return scopeBindingPrefix + envKey + "\x00" + pipeKey
+}
+
+func scopeBindingBroadcastPrefix(envKey string) string {
+	return scopeBindingPrefix + envKey + "\x00"
+}
+
+// indexedStringL1 caches (env, pipeline) -> scope_id bindings in RAM with bounded
+// prefix eviction so warm runtime config reads skip SQL ActiveScopeID lookups entirely.
+type indexedStringL1 struct {
+	inner   *cache.LocalCache[string]
+	maxKeys int
+	mu      sync.RWMutex
+	keys    map[string]struct{}
+}
+
+func newIndexedStringL1(maxSize int) *indexedStringL1 {
+	return &indexedStringL1{
+		inner: cache.NewLocalCache(cache.LocalConfig[string]{
+			TTL:         defaultL1TTL,
+			MaxSize:     maxSize,
+			NullTTL:     -1,
+			EvictPolicy: cache.EvictLRU,
+		}),
+		maxKeys: maxSize * 2,
+		keys:    make(map[string]struct{}, 32),
+	}
+}
+
+func (l *indexedStringL1) Get(ctx context.Context, key string) (string, bool) {
+	v, err := l.inner.Get(ctx, key)
+	if err != nil || v == nil || *v == "" {
+		return "", false
+	}
+	return *v, true
+}
+
+func (l *indexedStringL1) Set(ctx context.Context, key, val string) {
+	if key == "" || val == "" {
+		return
+	}
+	v := val
+	l.mu.Lock()
+	if len(l.keys) >= l.maxKeys {
+		l.keys = make(map[string]struct{}, 32)
+		l.inner.Clear()
+	}
+	l.keys[key] = struct{}{}
+	l.mu.Unlock()
+	_ = l.inner.Set(ctx, key, &v)
+}
+
+func (l *indexedStringL1) DelKey(key string) int {
+	l.mu.Lock()
+	_, ok := l.keys[key]
+	delete(l.keys, key)
+	l.mu.Unlock()
+	if ok {
+		_ = l.inner.Del(context.Background(), key)
+		return 1
+	}
+	return 0
+}
+
+func (l *indexedStringL1) EvictPrefix(prefix string) int {
+	if prefix == "" {
+		return 0
+	}
+	l.mu.Lock()
+	var matched []string
+	for k := range l.keys {
+		if strings.HasPrefix(k, prefix) {
+			matched = append(matched, k)
+			delete(l.keys, k)
+		}
+	}
+	l.mu.Unlock()
+	if len(matched) > 0 {
+		_ = l.inner.DelBatch(context.Background(), matched...)
+	}
+	return len(matched)
+}
+
+func (l *indexedStringL1) Close(ctx context.Context) error {
+	l.mu.Lock()
+	l.keys = make(map[string]struct{})
+	l.mu.Unlock()
+	return l.inner.Close(ctx)
 }
 
 // indexedSliceL1 wraps cache.LocalCache[[]model.Config] with a bounded key index
@@ -218,17 +318,20 @@ func NewTwoLevelConfigCache(ctx context.Context, redisClient *goredis.Client, ch
 
 	listL1 := newIndexedSliceL1(defaultL1ListMax)
 	mapL1 := newIndexedSliceL1(defaultL1ListMax)
+	scopeL1 := newIndexedStringL1(2048)
 
 	c := &TwoLevelConfigCache{
-		rawRedis:   redisClient,
-		rdbx:       rdbx,
-		bus:        bus,
-		channel:    ch,
-		entryL1:    entryL1,
-		entryCache: entryTL,
-		listL1:     listL1,
-		mapL1:      mapL1,
-		subDone:    make(chan struct{}),
+		rawRedis:    redisClient,
+		rdbx:        rdbx,
+		bus:         bus,
+		channel:     ch,
+		entryL1:     entryL1,
+		entryCache:  entryTL,
+		listL1:      listL1,
+		mapL1:       mapL1,
+		scopeL1:     scopeL1,
+		scopeFlight: singleflight.New[string](),
+		subDone:     make(chan struct{}),
 	}
 	c.startListPrefixSubscriber(ctx)
 	return c, nil
@@ -321,16 +424,19 @@ func (c *TwoLevelConfigCache) GetList(ctx context.Context, l1 *indexedSliceL1, k
 	}
 	if v, ok := l1.Get(ctx, key); ok {
 		c.l1Hits.Add(1)
+		observability.Default().CacheTwoLevelHits.WithLabelValues("l1").Inc()
 		return v, true
 	}
 	var raw []model.Config
 	found, err := redis.Get(ctx, c.rawRedis, key, &raw)
 	if err == nil && found {
 		c.l2Hits.Add(1)
+		observability.Default().CacheTwoLevelHits.WithLabelValues("l2").Inc()
 		l1.Set(ctx, key, raw)
 		return raw, true
 	}
 	c.misses.Add(1)
+	observability.Default().CacheTwoLevelMisses.Inc()
 	return nil, false
 }
 
@@ -394,15 +500,106 @@ func (c *TwoLevelConfigCache) Invalidate(ctx context.Context, exactKeys []string
 	}
 }
 
+// ResolveScopeID returns the active scopeID for (envKey, pipeKey) from L1 cache
+// (zero SQL queries on hit) and coalesces concurrent misses through singleflight.
+func (c *TwoLevelConfigCache) ResolveScopeID(
+	ctx context.Context,
+	envKey, pipeKey string,
+	loader func(context.Context) (string, error),
+) (string, error) {
+	if c == nil || c.scopeL1 == nil {
+		return loader(ctx)
+	}
+	key := scopeBindingCacheKey(envKey, pipeKey)
+	if scopeID, ok := c.scopeL1.Get(ctx, key); ok {
+		c.l1Hits.Add(1)
+		return scopeID, nil
+	}
+	scopeID, err := c.scopeFlight.Do(ctx, key, func(loadCtx context.Context) (string, error) {
+		resolved, loadErr := loader(loadCtx)
+		if loadErr != nil {
+			return "", loadErr
+		}
+		c.scopeL1.Set(loadCtx, key, resolved)
+		return resolved, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return scopeID, nil
+}
+
+// InvalidateScopeBindings evicts a specific (envKey, pipeKey) scope binding locally
+// and broadcasts the eviction to all peer replicas over Redis Pub/Sub.
+func (c *TwoLevelConfigCache) InvalidateScopeBindings(ctx context.Context, envKey, pipeKey string) {
+	if c == nil || c.rdbx == nil {
+		return
+	}
+	c.invalidations.Add(1)
+	bKey := scopeBindingBroadcastKey(envKey, pipeKey)
+	c.evictLocalKeysAndPrefixes([]string{bKey}, nil)
+	if raw, err := json.Marshal(twoLevelEvictMsg{Keys: []string{bKey}}); err == nil {
+		if pubErr := c.rdbx.Publish(ctx, c.channel, raw).Err(); pubErr != nil {
+			twoLevelLog.CtxWarn(ctx, "publish scope binding eviction failed", "channel", c.channel, logx.ErrKey, pubErr)
+		} else {
+			c.broadcastsSent.Add(1)
+		}
+	}
+}
+
+// InvalidateEnvBindings evicts all cached scope bindings belonging to envKey locally
+// and broadcasts prefix eviction to all peer replicas over Redis Pub/Sub.
+func (c *TwoLevelConfigCache) InvalidateEnvBindings(ctx context.Context, envKey string) {
+	if c == nil || c.rdbx == nil {
+		return
+	}
+	c.invalidations.Add(1)
+	bPfx := scopeBindingBroadcastPrefix(envKey)
+	c.evictLocalKeysAndPrefixes(nil, []string{bPfx})
+	if raw, err := json.Marshal(twoLevelEvictMsg{Prefixes: []string{bPfx}}); err == nil {
+		if pubErr := c.rdbx.Publish(ctx, c.channel, raw).Err(); pubErr != nil {
+			twoLevelLog.CtxWarn(ctx, "publish env scope binding eviction failed", "channel", c.channel, logx.ErrKey, pubErr)
+		} else {
+			c.broadcastsSent.Add(1)
+		}
+	}
+}
+
 func (c *TwoLevelConfigCache) evictLocalKeysAndPrefixes(keys []string, prefixes []string) {
 	if c == nil {
 		return
 	}
-	if n := c.listL1.DelKeys(keys) + c.mapL1.DelKeys(keys); n > 0 {
+	var listMapKeys []string
+	for _, k := range keys {
+		if strings.HasPrefix(k, scopeBindingPrefix) {
+			if c.scopeL1 != nil {
+				if n := c.scopeL1.DelKey(strings.TrimPrefix(k, scopeBindingPrefix)); n > 0 {
+					c.evictions.Add(uint64(n))
+					observability.Default().CacheTwoLevelEvictions.Add(float64(n))
+				}
+			}
+			continue
+		}
+		listMapKeys = append(listMapKeys, k)
+	}
+	var listMapPrefixes []string
+	for _, pfx := range prefixes {
+		if strings.HasPrefix(pfx, scopeBindingPrefix) {
+			if c.scopeL1 != nil {
+				if n := c.scopeL1.EvictPrefix(strings.TrimPrefix(pfx, scopeBindingPrefix)); n > 0 {
+					c.evictions.Add(uint64(n))
+					observability.Default().CacheTwoLevelEvictions.Add(float64(n))
+				}
+			}
+			continue
+		}
+		listMapPrefixes = append(listMapPrefixes, pfx)
+	}
+	if n := c.listL1.DelKeys(listMapKeys) + c.mapL1.DelKeys(listMapKeys); n > 0 {
 		c.evictions.Add(uint64(n))
 		observability.Default().CacheTwoLevelEvictions.Add(float64(n))
 	}
-	if n := c.listL1.EvictPrefixes(prefixes) + c.mapL1.EvictPrefixes(prefixes); n > 0 {
+	if n := c.listL1.EvictPrefixes(listMapPrefixes) + c.mapL1.EvictPrefixes(listMapPrefixes); n > 0 {
 		c.evictions.Add(uint64(n))
 		observability.Default().CacheTwoLevelEvictions.Add(float64(n))
 	}
@@ -433,6 +630,9 @@ func (c *TwoLevelConfigCache) Close(ctx context.Context) error {
 		}
 		_ = c.listL1.Close(ctx)
 		_ = c.mapL1.Close(ctx)
+		if c.scopeL1 != nil {
+			_ = c.scopeL1.Close(ctx)
+		}
 	})
 	return closeErr
 }

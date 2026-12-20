@@ -13,9 +13,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
+	plpb "github.com/yi-nology/rainbow_bridge/biz/model/pipeline"
+	appconfig "github.com/yi-nology/rainbow_bridge/pkg/config"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/yi-nology/rainbow_bridge/pkg/redis"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // miniRESPRedis is an in-process RESP2 Redis test server supporting GET/SET/DEL/SCAN/
@@ -386,5 +392,170 @@ func TestTwoLevelConfigCacheL1HitCloneOnReadAndCrossReplicaPubSubEviction(t *tes
 	}
 	if cacheA.Stats().BroadcastsSent == 0 || cacheB.Stats().BroadcastsRecv == 0 || cacheB.Stats().Evictions == 0 {
 		t.Fatalf("expected non-zero broadcast/eviction counters: statsA=%+v statsB=%+v", cacheA.Stats(), cacheB.Stats())
+	}
+}
+
+func TestWarmRuntimeConfigReadsZeroDBQueriesAndScopeInvalidation(t *testing.T) {
+	srv := startMiniRESPRedis(t)
+	newRDB := func() *goredis.Client {
+		return goredis.NewClient(&goredis.Options{Addr: srv.Addr()})
+	}
+
+	dbPath := t.TempDir() + "/zero_sql.db"
+	dbA, err := gorm.Open(database.OpenSQLiteDialector(dbPath+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open dbA: %v", err)
+	}
+	sqlA, _ := dbA.DB()
+	sqlA.SetMaxOpenConns(1)
+	sqlA.SetMaxIdleConns(1)
+	t.Cleanup(func() { _ = sqlA.Close() })
+
+	dbB, err := gorm.Open(database.OpenSQLiteDialector(dbPath+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open dbB: %v", err)
+	}
+	sqlB, _ := dbB.DB()
+	sqlB.SetMaxOpenConns(1)
+	sqlB.SetMaxIdleConns(1)
+	t.Cleanup(func() { _ = sqlB.Close() })
+
+	if err := dbA.AutoMigrate(
+		&model.Environment{}, &model.Pipeline{}, &model.Config{}, &model.Asset{},
+		&model.ConfigWriteGate{}, &model.ConfigFreezeState{}, &model.ConfigFreezeEvent{},
+		&model.ConfigReleaseVersion{}, &model.ConfigReleaseHead{}, &model.ConfigReleaseAsset{}, &model.ConfigReleaseEvent{},
+		&model.ScopeLifecycleEvent{}, &model.ReleaseStorageAttempt{},
+	); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	active := model.ActiveSlotActive
+	env := model.Environment{EnvironmentID: "env-prod-1", ActiveSlot: &active, EnvironmentKey: "prod", EnvironmentName: "Prod"}
+	if err := dbA.Create(&env).Error; err != nil {
+		t.Fatalf("seed env: %v", err)
+	}
+	pipe := model.Pipeline{ScopeID: "scope-prod-web-1", EnvironmentID: env.EnvironmentID, EnvironmentKey: "prod", PipelineKey: "web", ActiveSlot: &active, PipelineName: "Web"}
+	if err := dbA.Create(&pipe).Error; err != nil {
+		t.Fatalf("seed pipe: %v", err)
+	}
+	if err := dbA.Create(&model.ConfigWriteGate{ID: model.ConfigWriteGateRowID}).Error; err != nil {
+		t.Fatalf("seed write gate: %v", err)
+	}
+	if err := dbA.Create(&model.Config{
+		EditRevision:   uuid.NewString(),
+		ScopeID:        pipe.ScopeID,
+		EnvironmentKey: "prod",
+		PipelineKey:    "web",
+		ResourceKey:    "banner.title",
+		Alias:          "banner.title",
+		Type:           "text",
+		Content:        "v1",
+	}).Error; err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+
+	cfg := &appconfig.Config{
+		Server:  appconfig.ServerConfig{Address: "127.0.0.1:0"},
+		Storage: appconfig.StorageConfig{Type: "local"},
+	}
+	rdbA := newRDB()
+	rdbB := newRDB()
+	svcA := NewService(dbA, rdbA, "", cfg)
+	svcB := NewService(dbB, rdbB, "", cfg)
+	t.Cleanup(func() {
+		_ = svcA.CloseCache(context.Background())
+		_ = svcB.CloseCache(context.Background())
+		_ = rdbA.Close()
+		_ = rdbB.Close()
+	})
+
+	ctx := WithAdminIdentity(context.Background(), AnonymousAdmin())
+
+	// Warm up L1 caches on svcA.
+	m1, err := svcA.logic.ListConfigsAsMap(ctx, "prod", "web")
+	if err != nil || m1["banner.title"] != "v1" {
+		t.Fatalf("warm ListConfigsAsMap: m=%v err=%v", m1, err)
+	}
+	got1, err := svcA.logic.GetConfig(ctx, "prod", "web", "banner.title")
+	if err != nil || got1.Content != "v1" {
+		t.Fatalf("warm GetConfig: cfg=%+v err=%v", got1, err)
+	}
+
+	// Instrument GORM query callback to prove ZERO SQL queries occur on warm runtime reads.
+	var sqlQueries atomic.Int64
+	const hookName = "test:count_warm_queries"
+	_ = dbA.Callback().Query().Before("gorm:query").Register(hookName, func(tx *gorm.DB) {
+		sqlQueries.Add(1)
+	})
+	t.Cleanup(func() { _ = dbA.Callback().Query().Remove(hookName) })
+
+	for i := 0; i < 50; i++ {
+		m, gErr := svcA.logic.ListConfigsAsMap(ctx, "prod", "web")
+		if gErr != nil || m["banner.title"] != "v1" {
+			t.Fatalf("iter %d ListConfigsAsMap failed: m=%v err=%v", i, m, gErr)
+		}
+		c, cErr := svcA.logic.GetConfig(ctx, "prod", "web", "banner.title")
+		if cErr != nil || c.Content != "v1" {
+			t.Fatalf("iter %d GetConfig failed: cfg=%+v err=%v", i, c, cErr)
+		}
+	}
+	if q := sqlQueries.Load(); q != 0 {
+		t.Fatalf("expected ZERO SQL queries on warm L1 runtime reads (ListConfigsAsMap + GetConfig), got %d", q)
+	}
+
+	// Scope lifecycle invalidation: delete pipeline on svcA -> PubSub evicts svcB's scopeL1 too.
+	// First warm svcB's scopeL1:
+	if _, err := svcB.logic.ListConfigsAsMap(ctx, "prod", "web"); err != nil {
+		t.Fatalf("warm svcB: %v", err)
+	}
+	if err := svcA.DeletePipeline(ctx, "prod", "web"); err != nil {
+		t.Fatalf("DeletePipeline: %v", err)
+	}
+
+	// Wait briefly for PubSub broadcast to evict svcB's scopeL1 binding.
+	var bEvicted atomic.Bool
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := svcB.logic.cache.scopeL1.Get(ctx, scopeBindingCacheKey("prod", "web")); !ok {
+			bEvicted.Store(true)
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !bEvicted.Load() {
+		t.Fatalf("expected svcB scopeL1 binding for prod/web to be evicted via PubSub broadcast")
+	}
+
+	// Recreate prod/web with fresh generation on svcB and write a new config via svcB logic.
+	if err := svcB.AddPipeline(ctx, "prod", &plpb.Pipeline{
+		PipelineKey:  "web",
+		PipelineName: "Web v2",
+		IsActive:     true,
+	}); err != nil {
+		t.Fatalf("re-AddPipeline: %v", err)
+	}
+	newScopeID, err := svcB.logic.activeScopeID(ctx, "prod", "web")
+	if err != nil || newScopeID == pipe.ScopeID {
+		t.Fatalf("expected fresh scope generation, got scopeID=%q old=%q err=%v", newScopeID, pipe.ScopeID, err)
+	}
+	if err := dbB.Create(&model.Config{
+		EditRevision:   uuid.NewString(),
+		ScopeID:        newScopeID,
+		EnvironmentKey: "prod",
+		PipelineKey:    "web",
+		ResourceKey:    "banner.title",
+		Alias:          "banner.title",
+		Type:           "text",
+		Content:        "v2-recreated",
+	}).Error; err != nil {
+		t.Fatalf("seed recreated config: %v", err)
+	}
+	m2, err := svcA.logic.ListConfigsAsMap(ctx, "prod", "web")
+	if err != nil || m2["banner.title"] != "v2-recreated" {
+		t.Fatalf("expected svcA to see recreated generation, got m=%v err=%v", m2, err)
 	}
 }

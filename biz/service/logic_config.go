@@ -103,7 +103,7 @@ func (l *Logic) writeConfig(ctx context.Context, cfg *model.Config, expected str
 }
 
 func (l *Logic) DeleteConfig(ctx context.Context, environmentKey, pipelineKey, resourceKey string) error {
-	scopeID, err := configdb.ActiveScopeID(ctx, l.db, environmentKey, pipelineKey)
+	scopeID, err := l.activeScopeID(ctx, environmentKey, pipelineKey)
 	if err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func (l *Logic) DeleteConfig(ctx context.Context, environmentKey, pipelineKey, r
 }
 
 func (l *Logic) GetConfig(ctx context.Context, environmentKey, pipelineKey, resourceKey string) (*model.Config, error) {
-	scopeID, err := configdb.ActiveScopeID(ctx, l.db, environmentKey, pipelineKey)
+	scopeID, err := l.activeScopeID(ctx, environmentKey, pipelineKey)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +144,7 @@ func (l *Logic) GetConfig(ctx context.Context, environmentKey, pipelineKey, reso
 }
 
 func (l *Logic) ListConfigs(ctx context.Context, environmentKey, pipelineKey, minVersion, maxVersion, resourceType string, latestOnly bool) ([]model.Config, error) {
-	scopeID, err := configdb.ActiveScopeID(ctx, l.db, environmentKey, pipelineKey)
+	scopeID, err := l.activeScopeID(ctx, environmentKey, pipelineKey)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func (l *Logic) ListConfigs(ctx context.Context, environmentKey, pipelineKey, mi
 // (never a caller-filtered map) and coalesces concurrent misses via singleflight;
 // is_perm filtering is applied per request after cache resolution to prevent cross-user cache poisoning.
 func (l *Logic) ListConfigsAsMap(ctx context.Context, environmentKey, pipelineKey string) (map[string]any, error) {
-	scopeID, err := configdb.ActiveScopeID(ctx, l.db, environmentKey, pipelineKey)
+	scopeID, err := l.activeScopeID(ctx, environmentKey, pipelineKey)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +228,7 @@ func (l *Logic) ListConfigsAsMap(ctx context.Context, environmentKey, pipelineKe
 }
 
 func (l *Logic) ExportConfigs(ctx context.Context, environmentKey, pipelineKey string) ([]model.Config, error) {
-	scopeID, err := configdb.ActiveScopeID(ctx, l.db, environmentKey, pipelineKey)
+	scopeID, err := l.activeScopeID(ctx, environmentKey, pipelineKey)
 	if err != nil {
 		return nil, err
 	}

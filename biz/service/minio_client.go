@@ -4,12 +4,62 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/oekit/concurrency/breaker"
 	"github.com/oekit/pkg/errors"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	appconfig "github.com/yi-nology/rainbow_bridge/pkg/config"
 )
+
+const (
+	minioBreakerConsecutiveFailures = 5
+	minioBreakerCooldown            = 20 * time.Second
+	minioBreakerProbeTimeout        = 10 * time.Second
+)
+
+var (
+	minioBreakerOnce sync.Once
+	minioBreaker     breaker.Breaker
+)
+
+func newMinioBreaker(opts ...breaker.BreakerOption) breaker.Breaker {
+	base := []breaker.BreakerOption{
+		breaker.WithConsecutiveFailures(minioBreakerConsecutiveFailures),
+		breaker.WithCooldown(minioBreakerCooldown),
+		breaker.WithProbeTimeout(minioBreakerProbeTimeout),
+	}
+	base = append(base, opts...)
+	return breaker.NewBreaker("minio-storage", base...)
+}
+
+func getMinioBreaker() breaker.Breaker {
+	minioBreakerOnce.Do(func() {
+		minioBreaker = newMinioBreaker()
+	})
+	return minioBreaker
+}
+
+// MinioBreakerState returns the current circuit breaker state for MinIO storage calls.
+func MinioBreakerState() string {
+	return getMinioBreaker().State().String()
+}
+
+// guardMinioCall executes an outbound MinIO network operation under the MinIO
+// three-state circuit breaker so MinIO outages fail fast instead of stalling HTTP handlers.
+func guardMinioCall(ctx context.Context, fn func() error) error {
+	return guardMinioCallWithBreaker(ctx, getMinioBreaker(), fn)
+}
+
+func guardMinioCallWithBreaker(ctx context.Context, b breaker.Breaker, fn func() error) error {
+	err := b.Do(ctx, fn)
+	if errors.Is(err, breaker.ErrCircuitOpen) {
+		observability.Default().MinioBreakerRejects.Inc()
+	}
+	return err
+}
 
 type minioClientKey struct {
 	endpoint  string
@@ -68,12 +118,19 @@ func ensureMinioBucket(ctx context.Context, cli *minio.Client, cfg appconfig.Min
 	}
 	minioClientsMu.Unlock()
 
-	exists, err := cli.BucketExists(ctx, cfg.Bucket)
+	var exists bool
+	err := guardMinioCall(ctx, func() error {
+		var bErr error
+		exists, bErr = cli.BucketExists(ctx, cfg.Bucket)
+		return bErr
+	})
 	if err != nil {
 		return err
 	}
 	if !exists {
-		if err := cli.MakeBucket(ctx, cfg.Bucket, minio.MakeBucketOptions{Region: cfg.Region}); err != nil {
+		if err := guardMinioCall(ctx, func() error {
+			return cli.MakeBucket(ctx, cfg.Bucket, minio.MakeBucketOptions{Region: cfg.Region})
+		}); err != nil {
 			return err
 		}
 	}

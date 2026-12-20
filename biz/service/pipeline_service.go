@@ -35,7 +35,7 @@ func (s *Service) AddPipelineWithIdentity(ctx context.Context, environmentKey st
 		SortOrder:      int(pl.GetSortOrder()),
 		IsActive:       pl.GetIsActive(),
 	}
-	return s.withWriteGate(ctx, func(gateCtx context.Context, txLogic *Logic, _ *gorm.DB) error {
+	err := s.withWriteGate(ctx, func(gateCtx context.Context, txLogic *Logic, _ *gorm.DB) error {
 		env, err := resolveEnvironmentForWrite(gateCtx, txLogic, environmentKey, expectedEnvironmentID)
 		if err != nil {
 			return err
@@ -53,6 +53,10 @@ func (s *Service) AddPipelineWithIdentity(ctx context.Context, environmentKey st
 		}
 		return txLogic.ensurePipelineStateExists(gateCtx, environmentKey, entity.PipelineKey)
 	})
+	if err == nil && s.logic != nil {
+		s.logic.invalidateScopeBinding(context.WithoutCancel(ctx), environmentKey, entity.PipelineKey)
+	}
+	return err
 }
 
 // UpdatePipeline updates the live scope selected by expected_scope_id.

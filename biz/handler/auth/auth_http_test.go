@@ -10,7 +10,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
 	"gorm.io/gorm"
@@ -33,7 +33,7 @@ type authFixture struct {
 func newAuthFixture(t *testing.T, withAdmin bool) *authFixture {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	conn, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "auth-http.db")+"?_pragma=busy_timeout(10000)"),
+	conn, err := gorm.Open(database.OpenSQLiteDialector(filepath.Join(t.TempDir(), "auth-http.db")+"?_pragma=busy_timeout(10000)"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)

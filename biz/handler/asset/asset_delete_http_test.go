@@ -10,7 +10,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	assethandler "github.com/yi-nology/rainbow_bridge/biz/handler/asset"
 	envpb "github.com/yi-nology/rainbow_bridge/biz/model/environment"
@@ -21,7 +21,7 @@ import (
 )
 
 func TestAssetDeleteHTTPContract(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "asset-http.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(database.OpenSQLiteDialector(filepath.Join(t.TempDir(), "asset-http.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}

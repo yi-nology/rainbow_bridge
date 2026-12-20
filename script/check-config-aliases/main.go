@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/glebarez/sqlite"
 	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"gorm.io/gorm"
 )
@@ -32,7 +31,7 @@ func main() {
 		uriPath = "/" + uriPath
 	}
 	uri := url.URL{Scheme: "file", Path: uriPath, RawQuery: "mode=ro"}
-	db, err := gorm.Open(sqlite.Open(uri.String()), &gorm.Config{})
+	db, err := gorm.Open(database.OpenSQLiteDialector(uri.String()), &gorm.Config{})
 	if err != nil {
 		fail(err)
 	}

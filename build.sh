@@ -38,7 +38,7 @@ case "$BUILD_TARGET" in
         ;;
     app)
         echo "Building full application (with frontend)"
-        go build ${BUILD_TAGS} -ldflags="${LDFLAGS}" -o output/bin/${RUN_NAME} ./cmd/app
+        go build ${BUILD_TAGS} -ldflags="${LDFLAGS}" -o output/bin/${RUN_NAME} .
         ;;
     both)
         echo "Building both app"

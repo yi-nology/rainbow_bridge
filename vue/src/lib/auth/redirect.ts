@@ -1,6 +1,6 @@
 import { isMaintenanceTaskPath } from '../maintenance-route'
 
-const paths = new Set(['/', '/config', '/environments', '/resources', '/migration', '/import-export', '/releases', '/backups'])
+const paths = new Set(['/', '/config', '/environments', '/resources', '/migration', '/import-export', '/releases', '/backups', '/ai', '/audit'])
 export function safeReturnTo(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') ||
       /[\\\u0000-\u0020]/.test(value)) return '/config'

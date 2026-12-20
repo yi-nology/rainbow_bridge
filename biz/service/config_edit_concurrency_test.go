@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/google/uuid"
 	redisclient "github.com/redis/go-redis/v9"
 	configdb "github.com/yi-nology/rainbow_bridge/biz/dal/db"
@@ -105,7 +105,7 @@ func TestConfigEditIndependentConnections(t *testing.T) {
 	if path == "" {
 		t.Fatal("not a shared file SQLite")
 	}
-	conn, err := gorm.Open(sqlite.Open(path+"?_pragma=busy_timeout(10000)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	conn, err := gorm.Open(database.OpenSQLiteDialector(path+"?_pragma=busy_timeout(10000)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestConfigEditBackfillProcess(t *testing.T) {
 	if file == "" {
 		return
 	}
-	conn, err := gorm.Open(sqlite.Open(file+"?_pragma=busy_timeout(10000)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	conn, err := gorm.Open(database.OpenSQLiteDialector(file+"?_pragma=busy_timeout(10000)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestConfigEditBackfillProcess(t *testing.T) {
 }
 func TestConfigEditBackfillTwoProcesses(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := gorm.Open(sqlite.Open(file+"?_pragma=busy_timeout(10000)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	conn, err := gorm.Open(database.OpenSQLiteDialector(file+"?_pragma=busy_timeout(10000)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +478,7 @@ func TestConfigEditBackfillTwoProcesses(t *testing.T) {
 }
 
 func TestConfigEditLegacySchemaUpgrade(t *testing.T) {
-	conn, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "old-schema.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	conn, err := gorm.Open(database.OpenSQLiteDialector(filepath.Join(t.TempDir(), "old-schema.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,8 +2,6 @@ package common
 
 import (
 	"context"
-	"crypto/md5"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -65,12 +63,6 @@ func NumberToVersion(n int64) string {
 	minor := (n % 1_000_000) / 1_000
 	patch := n % 1_000
 	return fmt.Sprintf("%d.%d.%d", major, minor, patch)
-}
-
-// GetMD5Hash returns the lowercase hex MD5 hash of the input.
-func GetMD5Hash(input string) string {
-	sum := md5.Sum([]byte(input))
-	return hex.EncodeToString(sum[:])
 }
 
 type contextKey string

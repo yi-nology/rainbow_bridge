@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/google/uuid"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/biz/model/common"
@@ -26,7 +26,7 @@ func newFreezeService(t *testing.T) *Service {
 	t.Chdir(t.TempDir())
 	dbPath := filepath.Join(t.TempDir(), "freeze-"+uuid.NewString()+".db")
 	conn, err := gorm.Open(
-		sqlite.Open(dbPath+"?_pragma=busy_timeout(10000)"),
+		database.OpenSQLiteDialector(dbPath+"?_pragma=busy_timeout(10000)"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)},
 	)
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	_ "github.com/glebarez/go-sqlite"
+	_ "modernc.org/sqlite"
 	configdb "github.com/yi-nology/rainbow_bridge/biz/dal/db"
 )
 

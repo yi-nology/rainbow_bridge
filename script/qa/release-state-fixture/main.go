@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -48,7 +48,7 @@ func prepare(instance string) error {
 	if _, err := os.Stat(databasePath); err != nil {
 		return err
 	}
-	db, err := gorm.Open(sqlite.Open(databasePath), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(database.OpenSQLiteDialector(databasePath), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return err
 	}

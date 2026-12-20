@@ -5,7 +5,6 @@ package transfer
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -48,10 +47,10 @@ func Import(ctx context.Context, c *app.RequestContext) {
 		}
 		defer file.Close()
 
-		data, err := io.ReadAll(file)
+		data, err := handler.ReadBoundedAll(file, handler.MaxTransferArchive)
 		if err != nil {
 			c.JSON(consts.StatusOK, &transfer.ImportResponse{
-				Code:  consts.StatusInternalServerError,
+				Code:  consts.StatusBadRequest,
 				Msg:   "error",
 				Error: err.Error(),
 			})
@@ -403,10 +402,10 @@ func ImportPreview(ctx context.Context, c *app.RequestContext) {
 	}
 	defer file.Close()
 
-	data, err := io.ReadAll(file)
+	data, err := handler.ReadBoundedAll(file, handler.MaxTransferArchive)
 	if err != nil {
 		c.JSON(consts.StatusOK, &transfer.ImportPreviewResponse{
-			Code:  consts.StatusInternalServerError,
+			Code:  consts.StatusBadRequest,
 			Msg:   "error",
 			Error: err.Error(),
 		})
@@ -461,10 +460,10 @@ func ImportSelective(ctx context.Context, c *app.RequestContext) {
 	}
 	defer file.Close()
 
-	data, err := io.ReadAll(file)
+	data, err := handler.ReadBoundedAll(file, handler.MaxTransferArchive)
 	if err != nil {
 		c.JSON(consts.StatusOK, &transfer.ImportResponse{
-			Code:  consts.StatusInternalServerError,
+			Code:  consts.StatusBadRequest,
 			Msg:   "error",
 			Error: err.Error(),
 		})

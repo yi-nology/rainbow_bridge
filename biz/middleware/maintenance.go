@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/yi-nology/rainbow_bridge/biz/backup"
 )
 
@@ -48,10 +47,5 @@ func BackupMaintenance(provider BackupGateProvider) app.HandlerFunc {
 }
 
 func mutatingMethod(method string) bool {
-	switch method {
-	case consts.MethodGet, consts.MethodHead, consts.MethodOptions:
-		return false
-	default:
-		return true
-	}
+	return isMutatingMethod(method)
 }

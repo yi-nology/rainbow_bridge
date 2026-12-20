@@ -1,5 +1,48 @@
 # rainbow_bridge CHANGELOG
 
+## [v5.5.0] — 2026-12-20
+
+### 接口变更（API Changes）
+
+- **新增公开可观测性接口**：
+  - `GET /healthz`：基于 `oekit/hertz/health` 的依赖健康检查（数据库、可选 Redis），携带 `trace_id`（默认启用）。
+  - `GET /metrics`：基于 `oekit/hertz/metrics` 的 Prometheus 指标端点（命名空间 `rainbow_bridge`，默认关闭，经 `observability.metrics.enabled: true` 或 `RAINBOW_METRICS_ENABLED=true` 开启）。
+- **新增 AI 编排、审阅与运维助手接口（`/api/v1/ai/*`，需登录会话，POST 需 `X-CSRF-Token`）**：
+  - `GET /api/v1/ai/status`：引擎能力、模型模式、已注册工作流与受管工具列表。
+  - `POST /api/v1/ai/workflows/review`：启动 5 节点确定性发布审阅工作流（`collect_diff` → `static_lint` → `ai_review` → `human_approval` → `apply_draft`），检查点挂起等待人工审批。
+  - `POST /api/v1/ai/workflows/diagnose`：启动跨环境/跨版本配置漂移诊断工作流。
+  - `GET /api/v1/ai/workflows`、`GET /api/v1/ai/workflows/:run_id`：查询工作流列表、检查点快照、续跑计划与轨迹用量。
+  - `POST /api/v1/ai/workflows/:run_id/approve`、`POST /api/v1/ai/workflows/:run_id/cancel`：审批续跑（经 `sideeffect` 幂等写入草稿）或取消工作流。
+  - `POST /api/v1/ai/sessions`、`GET /api/v1/ai/sessions/:session_id`、`POST /api/v1/ai/sessions/:session_id/control`：受管配置运维助手会话与 `controlplane` 控制面（`pause`/`resume`/`cancel`/`steer`）。
+  - `GET /api/v1/ai/events`：基于 `oekit/hertz/sse` 的 SSE 实时事件流，支持 `Last-Event-ID` 断线游标回放。
+- **新增防篡改审计账本接口（`/api/v1/audit/*`，需登录会话）**：
+  - `GET /api/v1/audit/list`、`GET /api/v1/audit/verify`、`GET /api/v1/audit/health`：查询脱敏审计链记录、校验 SHA-256 哈希链完整性与平台可观测性状态。
+- **既有接口行为变更与安全收紧（向后兼容）**：
+  - **移除未认证 `X-User-Id` 请求头信任**：`biz/middleware/auth.go` 与 `biz/handler/common.go` 不再读取客户端传入的 `X-User-Id`；管理员身份严格仅来自服务端 `AdminSession` 会话。
+  - **修复 `ListConfigsAsMap` 共享缓存投毒**：`GET /api/v1/runtime/config` Redis 缓存改为仅存原始未过滤切片并经 `singleflight` 防击穿，读取侧按请求身份独立过滤 `is_perm`。
+  - **500 Panic 恢复脱敏**：`oekit/middleware.RecoveryMiddleware` 不再向客户端泄露原始 panic 文本，统一返回 `{"code":500,"error":"internal server error","msg":"internal server error","error_type":"INTERNAL_ERROR"}`。
+  - **`GET /api/v1/asset/file/*filepath` 流式下载与安全响应头**：MinIO 模式改为流式直读消除临时文件泄漏；`Content-Disposition` 改为 RFC 5987 安全格式（`oekit/pkg/pathx.ContentDisposition`）。
+  - **`POST /api/v1/transfer/{import,import-preview,import-selective}` 上传限额**：增加 256 MiB 归档读取硬上限（超限返回 HTTP `400`）。
+  - **静态资源路径校验与缓存策略**：`GET /*filepath` 启用 `oekit/pkg/pathx.SanitizeRelStrict`、完整 MIME 推断与分级 `Cache-Control`。
+  - **登录限流升级**：`POST /api/v1/auth/login` 迁移至 `oekit/concurrency/ratelimit` 有界令牌桶，429 与 `Retry-After` 契约保持兼容。
+
+### 新增
+
+- **四套框架底座升级**：`go.mod` 升级至 Go `1.27.5`，接入 `oekit`（`bootstrap`、`core/config`、`logx` + `logx/sink`、`hertz`、`middleware`、`metrics`、`tracing` + `gormotel`/`redisotel`/`hertzotel`、`redisx/distlock`、`concurrency`、`pkg`）、`oagentkit`（`guardx`、`obs/audit`、`toolgate`、`llm`）、`goagent-kernel` 与 `goagent-runtime`。
+- **前端光谱工作台新增页面**：新增 `/ai`（智能审阅与编排工作台）与 `/audit`（防篡改审计账本），更新顶部导航与登录回跳白名单。
+
+### 修复
+
+- 修复 `biz/middleware/writelock.go` 在客户端取消请求后无法释放 Redis 分布式锁的问题（`pkg/lock` 升级至 `oekit/redisx/distlock` 自动续期 + `SafeRelease` 脱离请求上下文解锁）。
+- 修复 MinIO 客户端 3 处重复构造及每次请求执行 `BucketExists` RPC 问题（统一为 `biz/service/minio_client.go` 单例缓存）。
+- 修复 `pkg/logging` JSON 日志未实现及多模块 `fmt.Printf("[DEBUG]")` 绕过日志问题。
+- 修复 `build.sh` 默认 `BUILD_TARGET=app` 指向不存在 `./cmd/app` 的构建失败缺陷。
+- 移除死代码 `pkg/common/crypto.go`、`pkg/common/jwt.go`、`pkg/validator/`。
+
+### 重构与依赖
+
+- 统一 SQLite 驱动为纯 Go `modernc.org/sqlite`（`pkg/database/sqlite_modernc.go`），消除与 `glebarez/go-sqlite` 的 `"sqlite"` 驱动重名冲突，验证 `CGO_ENABLED=0` 下 Linux/macOS/Windows 跨平台构建通过。
+
 ## [v5.4.5] — 2026-12-12
 
 ### 修复

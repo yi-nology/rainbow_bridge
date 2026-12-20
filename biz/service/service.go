@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/logx"
 	"github.com/redis/go-redis/v9"
+	"github.com/yi-nology/rainbow_bridge/biz/audit"
 	"github.com/yi-nology/rainbow_bridge/biz/backup"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/biz/model/common"
@@ -67,6 +69,7 @@ type Service struct {
 	loginRate       *authRateLimiter
 	passwordOps     *authComputeLimiter
 	backup          *backup.Manager
+	auditLedger     *audit.Ledger
 	producerVersion string
 	producerCommit  string
 }
@@ -92,6 +95,32 @@ func NewService(db *gorm.DB, redisClient *redis.Client, basePath string, cfg *co
 func (s *Service) SetProducer(version, commit string) {
 	s.producerVersion = version
 	s.producerCommit = commit
+}
+
+// SetAuditLedger attaches the tamper-evident audit chain ledger.
+func (s *Service) SetAuditLedger(ledger *audit.Ledger) {
+	s.auditLedger = ledger
+}
+
+// AuditLedger returns the attached tamper-evident audit chain ledger, if configured.
+func (s *Service) AuditLedger() *audit.Ledger {
+	return s.auditLedger
+}
+
+// RecordAudit appends a credential-redacted record to the tamper-evident audit chain.
+// Audit failures are logged without failing the already-committed business mutation.
+func (s *Service) RecordAudit(ctx context.Context, input audit.EntryInput) {
+	if s == nil || s.auditLedger == nil {
+		return
+	}
+	if input.Actor == "" {
+		if identity, ok := AdminIdentityFrom(ctx); ok && identity.Username != "" {
+			input.Actor = identity.Username
+		}
+	}
+	if _, err := s.auditLedger.Record(context.WithoutCancel(ctx), input); err != nil {
+		configLog.CtxWarn(ctx, "failed to append audit chain record", "action", input.Action, logx.ErrKey, err)
+	}
 }
 
 // SetBackupManager attaches the whole-instance backup coordinator when the

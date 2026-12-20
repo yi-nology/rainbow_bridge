@@ -10,8 +10,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 )
 
@@ -90,18 +88,6 @@ func (s *Service) newSnapshotBackend() (string, error) {
 		}
 	}
 	return typ, nil
-}
-
-func (s *Service) snapshotMinioClient() (*minio.Client, error) {
-	if s.config == nil {
-		return nil, releaseStorageError(errors.New("snapshot connection is not configured"))
-	}
-	cfg := s.config.Storage.Minio
-	client, err := minio.New(cfg.Endpoint, &minio.Options{Creds: credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""), Secure: cfg.UseSSL, Region: cfg.Region})
-	if err != nil {
-		return nil, releaseStorageError(errors.New("invalid snapshot connection"))
-	}
-	return client, nil
 }
 
 func validSnapshotLocator(row *model.ConfigReleaseVersion) bool {

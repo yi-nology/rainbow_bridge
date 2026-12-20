@@ -1,11 +1,11 @@
 package config
 
 import (
-	"errors"
-	"fmt"
 	"net"
 	"strings"
 	"time"
+
+	"github.com/oekit/pkg/errors"
 )
 
 // 会话与 Cookie 的默认值:属于本项目易用性取舍,生产建议显式配置。
@@ -44,11 +44,11 @@ func ApplyAuthDefaults(cfg *Config) {
 func AuthTimeoutPair(cfg *Config) (time.Duration, time.Duration, error) {
 	idle, err := time.ParseDuration(cfg.Auth.IdleTimeout)
 	if err != nil {
-		return 0, 0, fmt.Errorf("auth.idle_timeout must be a duration: %w", err)
+		return 0, 0, errors.Wrap(err, "auth.idle_timeout must be a duration")
 	}
 	absolute, err := time.ParseDuration(cfg.Auth.AbsoluteTimeout)
 	if err != nil {
-		return 0, 0, fmt.Errorf("auth.absolute_timeout must be a duration: %w", err)
+		return 0, 0, errors.Wrap(err, "auth.absolute_timeout must be a duration")
 	}
 	if idle <= 0 {
 		return 0, 0, errors.New("auth.idle_timeout must be greater than zero")
@@ -57,7 +57,7 @@ func AuthTimeoutPair(cfg *Config) (time.Duration, time.Duration, error) {
 		return 0, 0, errors.New("auth.absolute_timeout must not be shorter than auth.idle_timeout")
 	}
 	if absolute > maxAuthAbsoluteTimeout {
-		return 0, 0, fmt.Errorf("auth.absolute_timeout must not exceed %s", maxAuthAbsoluteTimeout)
+		return 0, 0, errors.Newf("auth.absolute_timeout must not exceed %s", maxAuthAbsoluteTimeout)
 	}
 	return idle, absolute, nil
 }
@@ -73,7 +73,7 @@ func ValidateAuthConfig(cfg *Config) ([]string, error) {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
 		default:
-			return nil, fmt.Errorf("auth.cookie_name contains unsupported character %q", r)
+			return nil, errors.Newf("auth.cookie_name contains unsupported character %q", r)
 		}
 	}
 	origins := make([]string, 0, len(cfg.Auth.TrustedOrigins))
@@ -83,11 +83,11 @@ func ValidateAuthConfig(cfg *Config) ([]string, error) {
 			continue
 		}
 		if strings.Contains(value, "*") {
-			return nil, fmt.Errorf("auth.trusted_origins must not contain wildcards: %q", raw)
+			return nil, errors.Newf("auth.trusted_origins must not contain wildcards: %q", raw)
 		}
 		normalized, err := normalizeOrigin(value)
 		if err != nil {
-			return nil, fmt.Errorf("auth.trusted_origins: %w", err)
+			return nil, errors.Wrap(err, "auth.trusted_origins")
 		}
 		origins = append(origins, normalized)
 	}
@@ -127,18 +127,23 @@ func isLoopbackAddress(address string) bool {
 
 // normalizeOrigin 与 service 层保持同一规则(精确 Origin,含协议与端口)。
 func normalizeOrigin(value string) (string, error) {
+	return NormalizeOrigin(value)
+}
+
+// NormalizeOrigin canonicalizes an HTTP(S) origin into exact scheme://host[:port].
+func NormalizeOrigin(value string) (string, error) {
 	lower := strings.ToLower(value)
 	schemeEnd := strings.Index(lower, "://")
 	if schemeEnd <= 0 {
-		return "", fmt.Errorf("origin %q must include scheme", value)
+		return "", errors.Newf("origin %q must include scheme", value)
 	}
 	scheme := lower[:schemeEnd]
 	if scheme != "http" && scheme != "https" {
-		return "", fmt.Errorf("origin %q scheme must be http or https", value)
+		return "", errors.Newf("origin %q scheme must be http or https", value)
 	}
 	rest := value[schemeEnd+3:]
 	if rest == "" || strings.ContainsAny(rest, "/?#") {
-		return "", fmt.Errorf("origin %q must not contain path, query or fragment", value)
+		return "", errors.Newf("origin %q must not contain path, query or fragment", value)
 	}
 	return scheme + "://" + strings.ToLower(rest), nil
 }

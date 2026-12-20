@@ -14,7 +14,7 @@ export const isSessionError = (error: unknown) => error instanceof ApiError &&
 export interface HttpOptions { handleAuth?: boolean; taskResultRead?: boolean }
 
 export function isManagementRequest(url: URL) {
-  return /\/api\/v1\/(environment|pipeline|config|freeze|release|asset|transfer|backup|maintenance)\//.test(url.pathname) &&
+  return /\/api\/v1\/(environment|pipeline|config|freeze|release|asset|transfer|backup|maintenance|ai|audit)\//.test(url.pathname) &&
     !/\/api\/v1\/(asset\/file|release\/asset)\//.test(url.pathname)
 }
 export function isSessionBoundRequest(url: URL) {

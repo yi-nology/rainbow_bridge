@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
 	"github.com/yi-nology/rainbow_bridge/pkg/config"
 	"github.com/yi-nology/rainbow_bridge/pkg/database"
@@ -61,7 +60,7 @@ func run() error {
 		if absErr != nil {
 			return errors.New("SQLite path unavailable")
 		}
-		db, err = gorm.Open(sqlite.Open("file:"+filepath.ToSlash(absolute)+"?mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		db, err = gorm.Open(database.OpenSQLiteDialector("file:"+filepath.ToSlash(absolute)+"?mode=ro&_pragma=query_only(1)&_pragma=trusted_schema(0)"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	} else {
 		db, err = database.Open(cfg.Database)
 	}

@@ -2,95 +2,80 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	pkgerrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/rainbow_bridge/biz/model/common"
 	"github.com/yi-nology/rainbow_bridge/biz/model/transfer"
 	pkgcommon "github.com/yi-nology/rainbow_bridge/pkg/common"
+	pkgconfig "github.com/yi-nology/rainbow_bridge/pkg/config"
 )
 
 // Upload constraints
 const (
-	MaxUploadSize = 10 * 1024 * 1024 // 10MB
+	MaxUploadSize       = 10 * 1024 * 1024  // 10MB
+	MaxTransferArchive  = 256 * 1024 * 1024 // 256MB hard cap for transfer archive uploads
+	MaxStrictJSONBody   = 4 * 1024 * 1024   // 4MB strict JSON request body cap
 )
 
-// AllowedMimeTypes defines the whitelist of allowed MIME types for uploads.
-var AllowedMimeTypes = map[string]bool{
-	// 常见图片格式
-	"image/jpeg":               true, // .jpg, .jpeg
-	"image/png":                true, // .png
-	"image/gif":                true, // .gif
-	"image/webp":               true, // .webp
-	"image/svg+xml":            true, // .svg
-	"image/bmp":                true, // .bmp
-	"image/x-ms-bmp":           true, // .bmp (Windows)
-	"image/tiff":               true, // .tif, .tiff
-	"image/x-icon":             true, // .ico
-	"image/vnd.microsoft.icon": true, // .ico
-	"image/heic":               true, // .heic (iOS)
-	"image/heif":               true, // .heif
+// AllowedMimeTypes defines the single-source whitelist of allowed MIME types for uploads.
+var AllowedMimeTypes = buildAllowedMimeTypeSet()
 
-	// 压缩包格式
-	"application/zip":              true, // .zip
-	"application/x-zip-compressed": true, // .zip
-	"application/x-rar-compressed": true, // .rar
-	"application/x-7z-compressed":  true, // .7z
-	"application/x-tar":            true, // .tar
-	"application/gzip":             true, // .gz
-	"application/x-gzip":           true, // .gz
-	"application/x-bzip2":          true, // .bz2
-
-	// 字体文件格式
-	"font/ttf":               true, // .ttf
-	"font/otf":               true, // .otf
-	"font/woff":              true, // .woff
-	"font/woff2":             true, // .woff2
-	"application/x-font-ttf": true, // .ttf
-	"application/x-font-otf": true, // .otf
-	"application/font-woff":  true, // .woff
-	"application/font-woff2": true, // .woff2
-
-	// 文档格式
-	"application/pdf":    true, // .pdf
-	"application/msword": true, // .doc
-	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true, // .docx
-	"application/vnd.ms-excel": true, // .xls
-	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         true, // .xlsx
-	"application/vnd.ms-powerpoint":                                             true, // .ppt
-	"application/vnd.openxmlformats-officedocument.presentationml.presentation": true, // .pptx
-
-	// 文本格式
-	"text/plain":       true, // .txt
-	"text/csv":         true, // .csv
-	"text/html":        true, // .html
-	"text/css":         true, // .css
-	"text/javascript":  true, // .js
-	"application/json": true, // .json
-	"application/xml":  true, // .xml
-	"text/xml":         true, // .xml
-
-	// 音视频格式
-	"audio/mpeg":      true, // .mp3
-	"audio/wav":       true, // .wav
-	"audio/ogg":       true, // .ogg
-	"video/mp4":       true, // .mp4
-	"video/mpeg":      true, // .mpeg
-	"video/webm":      true, // .webm
-	"video/quicktime": true, // .mov
+func buildAllowedMimeTypeSet() map[string]bool {
+	types := pkgconfig.DefaultAllowedMIMETypes()
+	m := make(map[string]bool, len(types))
+	for _, t := range types {
+		m[t] = true
+	}
+	return m
 }
 
-// EnrichContext mirrors the logic used in protobuf handlers to propagate headers.
-func EnrichContext(ctx context.Context, c *app.RequestContext) context.Context {
-	if userHeader := c.GetHeader("X-User-Id"); len(userHeader) > 0 {
-		if id, err := strconv.Atoi(string(userHeader)); err == nil {
-			ctx = pkgcommon.ContextWithUserID(ctx, id)
-		}
+// ReadBoundedAll reads up to maxBytes from r and fails closed if the payload exceeds maxBytes.
+func ReadBoundedAll(r io.Reader, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = MaxTransferArchive
 	}
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, pkgerrors.Newf("upload exceeds maximum allowed size of %d bytes", maxBytes)
+	}
+	return data, nil
+}
+
+// DecodeJSONStrict reads a bounded JSON request body, rejects unknown fields,
+// and rejects trailing tokens after the first JSON value.
+func DecodeJSONStrict(c *app.RequestContext, dst any, maxBytes int64) error {
+	if maxBytes <= 0 {
+		maxBytes = MaxStrictJSONBody
+	}
+	body := c.Request.Body()
+	if int64(len(body)) > maxBytes {
+		return pkgerrors.Newf("request body exceeds maximum allowed size of %d bytes", maxBytes)
+	}
+	dec := json.NewDecoder(strings.NewReader(string(body)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return pkgerrors.Wrap(err, "invalid json body")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return pkgerrors.New("request body must contain a single JSON object")
+	}
+	return nil
+}
+
+// EnrichContext propagates safe client metadata (X-Client-Version / client_version).
+// Unauthenticated X-User-Id headers are intentionally ignored to prevent identity spoofing.
+func EnrichContext(ctx context.Context, c *app.RequestContext) context.Context {
 	clientVersion := string(c.GetHeader("X-Client-Version"))
 	if clientVersion == "" {
 		clientVersion = c.Query("client_version")

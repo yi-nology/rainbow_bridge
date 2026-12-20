@@ -6,13 +6,16 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/oekit/concurrency/ratelimit"
+	appconfig "github.com/yi-nology/rainbow_bridge/pkg/config"
 )
 
-// 登录限流:按可信客户端 IP 的固定窗口计数,有界内存,不建风控平台。
+// 登录限流:基于 oekit/concurrency/ratelimit 按可信客户端 IP 隔离的令牌桶,有界内存,不建风控平台。
 const (
 	authLoginWindow        = time.Minute
 	authLoginMaxAttempts   = 5
@@ -20,63 +23,40 @@ const (
 	authPasswordConcurrent = 2
 )
 
-type authRateEntry struct {
-	windowStart time.Time
-	attempts    int
-}
-
-// authRateLimiter 是单进程限流器;容量满且无过期键时,新来源返回 429 而不是无条件放行。
+// authRateLimiter wraps oekit/concurrency/ratelimit.KeyedLimiterOf with bounded capacity
+// and idle eviction; when capacity is saturated, unknown sources fail closed with 429.
 type authRateLimiter struct {
-	mu      sync.Mutex
-	entries map[string]authRateEntry
-	now     func() time.Time
+	keyed *ratelimit.KeyedLimiterOf[string]
 }
 
 func newAuthRateLimiter(now func() time.Time) *authRateLimiter {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &authRateLimiter{entries: make(map[string]authRateEntry), now: now}
+	rps := float64(authLoginMaxAttempts) / authLoginWindow.Seconds()
+	keyed := ratelimit.NewKeyedLimiterByFunc[string](
+		func(_ string) ratelimit.Limiter {
+			return ratelimit.NewTokenBucketFloat(rps, authLoginMaxAttempts, ratelimit.WithTokenClock(now))
+		},
+		ratelimit.WithMaxEntries[string](authRateLimiterMaxKeys),
+		ratelimit.WithIdleTTL[string](5*authLoginWindow),
+		ratelimit.WithClock[string](now),
+		ratelimit.WithOverCapRetryAfter[string](authLoginWindow),
+	)
+	return &authRateLimiter{keyed: keyed}
 }
 
 // allow 记一次尝试并返回是否允许;被拒绝时给出建议的 Retry-After 秒数。
 func (l *authRateLimiter) allow(key string) (bool, int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	entry, exists := l.entries[key]
-	if !exists {
-		if len(l.entries) >= authRateLimiterMaxKeys {
-			l.evictExpiredLocked(now)
-			if len(l.entries) >= authRateLimiterMaxKeys {
-				return false, 60
-			}
-		}
-		l.entries[key] = authRateEntry{windowStart: now, attempts: 1}
+	retryAfter, allowed := l.keyed.AllowWithRetryAfter(key)
+	if allowed {
 		return true, 0
 	}
-	if now.Sub(entry.windowStart) >= authLoginWindow {
-		l.entries[key] = authRateEntry{windowStart: now, attempts: 1}
-		return true, 0
+	seconds := int(math.Ceil(retryAfter.Seconds()))
+	if seconds < 1 {
+		seconds = 1
 	}
-	if entry.attempts >= authLoginMaxAttempts {
-		remaining := int((authLoginWindow - now.Sub(entry.windowStart)).Seconds())
-		if remaining < 1 {
-			remaining = 1
-		}
-		return false, remaining
-	}
-	entry.attempts++
-	l.entries[key] = entry
-	return true, 0
-}
-
-func (l *authRateLimiter) evictExpiredLocked(now time.Time) {
-	for key, entry := range l.entries {
-		if now.Sub(entry.windowStart) >= authLoginWindow {
-			delete(l.entries, key)
-		}
-	}
+	return false, seconds
 }
 
 // authComputeLimiter 限制每进程密码计算并发数;繁忙立即返回 503,不无界排队。
@@ -243,22 +223,9 @@ func NormalizeTrustedOrigins(origins []string) ([]string, error) {
 	return normalized, nil
 }
 
-// parseOrigin 只接受 scheme://host[:port] 形式。
+// parseOrigin 只接受 scheme://host[:port] 形式，复用 pkg/config.NormalizeOrigin 单源。
 func parseOrigin(value string) (string, error) {
-	lower := strings.ToLower(value)
-	schemeEnd := strings.Index(lower, "://")
-	if schemeEnd <= 0 {
-		return "", errors.New("trusted origin must include scheme")
-	}
-	scheme := lower[:schemeEnd]
-	if scheme != "http" && scheme != "https" {
-		return "", errors.New("trusted origin scheme must be http or https")
-	}
-	rest := value[schemeEnd+3:]
-	if rest == "" || strings.ContainsAny(rest, "/?#") {
-		return "", errors.New("trusted origin must not contain path, query or fragment")
-	}
-	return scheme + "://" + strings.ToLower(rest), nil
+	return appconfig.NormalizeOrigin(value)
 }
 
 // OriginAllowed 判定请求 Origin 是否可信;空 Origin(非浏览器脚本)由调用方按各接口规则处理。
@@ -336,9 +303,7 @@ func (s *Service) SetAuthTimeouts(idle, absolute time.Duration) {
 // SetAuthClockForTest 替换时间来源(仅测试使用,不改变生产行为)。
 func (s *Service) SetAuthClockForTest(clock func() time.Time) {
 	s.clock = clock
-	if s.loginRate != nil {
-		s.loginRate.now = func() time.Time { return s.now() }
-	}
+	s.loginRate = newAuthRateLimiter(clock)
 }
 
 // now 是时间来源,测试可替换为可控时钟。

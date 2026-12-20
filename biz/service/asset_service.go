@@ -3,15 +3,15 @@ package service
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/oekit/pkg/errors"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/db"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/biz/model/common"
@@ -24,30 +24,13 @@ func (s *Service) getMinioClient() (*minio.Client, error) {
 	if s.config == nil || s.config.Storage.Type != "minio" {
 		return nil, errors.New("minio storage not configured")
 	}
-
-	minioConfig := s.config.Storage.Minio
-	client, err := minio.New(minioConfig.Endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(minioConfig.AccessKey, minioConfig.SecretKey, ""),
-		Secure: minioConfig.UseSSL,
-	})
+	client, err := sharedMinioClient(s.config.Storage.Minio)
 	if err != nil {
 		return nil, err
 	}
-
-	// 确保 bucket 存在
-	exists, err := client.BucketExists(context.Background(), minioConfig.Bucket)
-	if err != nil {
+	if err := ensureMinioBucket(context.Background(), client, s.config.Storage.Minio); err != nil {
 		return nil, err
 	}
-	if !exists {
-		err = client.MakeBucket(context.Background(), minioConfig.Bucket, minio.MakeBucketOptions{
-			Region: minioConfig.Region,
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	return client, nil
 }
 
@@ -257,39 +240,86 @@ func (s *Service) removeAssetPayload(ctx context.Context, payload assetPayload) 
 	return os.Remove(cleanupPath)
 }
 
-func (s *Service) GetAssetFile(ctx context.Context, fileID string) (*model.Asset, string, error) {
+// OpenAssetFile opens an asset for streaming reads without leaking temporary files on disk.
+func (s *Service) OpenAssetFile(ctx context.Context, fileID string) (*model.Asset, io.ReadCloser, error) {
+	asset, err := s.resolveLiveAssetForRead(ctx, fileID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if s.config != nil && s.config.Storage.Type == "minio" {
+		client, err := s.releaseMinioClient()
+		if err != nil {
+			return nil, nil, err
+		}
+		obj, err := client.GetObject(ctx, s.config.Storage.Minio.Bucket, asset.Path, minio.GetObjectOptions{})
+		if err != nil {
+			if isMissingObject(err) {
+				return nil, nil, ErrAssetNotFound
+			}
+			return nil, nil, err
+		}
+		if _, err := obj.Stat(); err != nil {
+			_ = obj.Close()
+			if isMissingObject(err) {
+				return nil, nil, ErrAssetNotFound
+			}
+			return nil, nil, err
+		}
+		return asset, obj, nil
+	}
+
+	fullPath, pathErr := assetDiskPath(asset.Path)
+	if pathErr != nil {
+		return nil, nil, pathErr
+	}
+	f, err := os.Open(fullPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, ErrAssetNotFound
+		}
+		return nil, nil, err
+	}
+	return asset, f, nil
+}
+
+func (s *Service) resolveLiveAssetForRead(ctx context.Context, fileID string) (*model.Asset, error) {
 	if fileID == "" {
-		return nil, "", ErrAssetNotFound
+		return nil, ErrAssetNotFound
 	}
 	asset, err := s.logic.assetDAO.GetByFileIDIncludingDeleted(ctx, s.logic.db, fileID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, "", ErrAssetNotFound
+			return nil, ErrAssetNotFound
 		}
-		return nil, "", err
+		return nil, err
 	}
 	if asset.ScopeID != "" {
 		active, err := db.ScopeIsActive(ctx, s.logic.db, asset.ScopeID)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		if !active {
-			return nil, "", scopeDeletedError("asset belongs to a deleted scope")
+			return nil, scopeDeletedError("asset belongs to a deleted scope")
 		}
 	}
 	if asset.DeletedAt.Valid {
-		return nil, "", assetDeletedError()
+		return nil, assetDeletedError()
+	}
+	return asset, nil
+}
+
+func (s *Service) GetAssetFile(ctx context.Context, fileID string) (*model.Asset, string, error) {
+	asset, err := s.resolveLiveAssetForRead(ctx, fileID)
+	if err != nil {
+		return nil, "", err
 	}
 
-	// 根据配置选择存储方式
 	if s.config != nil && s.config.Storage.Type == "minio" {
-		// 使用 MinIO 存储，下载到临时文件
-		client, err := s.getMinioClient()
+		client, err := s.releaseMinioClient()
 		if err != nil {
 			return nil, "", err
 		}
 
-		// 创建临时文件
 		tempFile, err := os.CreateTemp("", "rainbow-bridge-asset-")
 		if err != nil {
 			return nil, "", err
@@ -297,7 +327,6 @@ func (s *Service) GetAssetFile(ctx context.Context, fileID string) (*model.Asset
 		tempPath := tempFile.Name()
 		_ = tempFile.Close()
 
-		// 下载文件
 		err = client.FGetObject(ctx, s.config.Storage.Minio.Bucket, asset.Path, tempPath, minio.GetObjectOptions{})
 		if err != nil {
 			_ = os.Remove(tempPath)
@@ -308,22 +337,18 @@ func (s *Service) GetAssetFile(ctx context.Context, fileID string) (*model.Asset
 		}
 
 		return asset, tempPath, nil
-	} else {
-		// 使用本地存储
-		// 读侧第二道防线:asset.Path 来自数据库,越界即拒绝(#73)。
-		fullPath, pathErr := assetDiskPath(asset.Path)
-		if pathErr != nil {
-			return nil, "", pathErr
-		}
-		fmt.Printf("[DEBUG] GetAssetFile: fullPath=%s, dataDirectory=%s, asset.Path=%s\n", fullPath, dataDirectory, asset.Path)
-		if _, err := os.Stat(fullPath); err != nil {
-			fmt.Printf("[DEBUG] os.Stat failed: %v\n", err)
-			if os.IsNotExist(err) {
-				return nil, "", ErrAssetNotFound
-			}
-			return nil, "", err
-		}
-		fmt.Printf("[DEBUG] os.Stat success, returning fullPath=%s\n", fullPath)
-		return asset, fullPath, nil
 	}
+
+	// 读侧第二道防线:asset.Path 来自数据库,越界即拒绝(#73)。
+	fullPath, pathErr := assetDiskPath(asset.Path)
+	if pathErr != nil {
+		return nil, "", pathErr
+	}
+	if _, err := os.Stat(fullPath); err != nil {
+		if os.IsNotExist(err) {
+			return nil, "", ErrAssetNotFound
+		}
+		return nil, "", err
+	}
+	return asset, fullPath, nil
 }

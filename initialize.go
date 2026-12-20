@@ -2,16 +2,31 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
-	"log"
+	"math"
+	"net"
 	"time"
 
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	hconfig "github.com/cloudwego/hertz/pkg/common/config"
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	"github.com/oekit/hertz/health"
+	"github.com/oekit/hertz/health/redischeck"
+	hertzotel "github.com/oekit/hertz/hertzotel"
+	hertzmetrics "github.com/oekit/hertz/metrics"
+	"github.com/oekit/logx"
+	ekitmw "github.com/oekit/middleware"
+	"github.com/oekit/pkg/errors"
+	"github.com/oekit/tracing"
 	"github.com/redis/go-redis/v9"
+	"github.com/yi-nology/rainbow_bridge/biz/ai"
+	"github.com/yi-nology/rainbow_bridge/biz/audit"
 	"github.com/yi-nology/rainbow_bridge/biz/backup"
 	configdb "github.com/yi-nology/rainbow_bridge/biz/dal/db"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
+	aihandler "github.com/yi-nology/rainbow_bridge/biz/handler/ai"
 	versionhandler "github.com/yi-nology/rainbow_bridge/biz/handler/version"
 	"github.com/yi-nology/rainbow_bridge/biz/middleware"
 	bizrouter "github.com/yi-nology/rainbow_bridge/biz/router"
@@ -24,12 +39,14 @@ import (
 	appredis "github.com/yi-nology/rainbow_bridge/pkg/redis"
 )
 
-// LoadConfig loads the configuration from the given path
+var appLog = logx.Delegating("app")
+
+// LoadConfig loads the configuration from the given path using oekit/core/config.
 func LoadConfig(configPath string) (*appconfig.Config, error) {
 	return appconfig.Load(configPath)
 }
 
-// BuildConfig contains build-time information
+// BuildConfig contains build-time information.
 type BuildConfig struct {
 	Version   string
 	GitCommit string
@@ -37,29 +54,101 @@ type BuildConfig struct {
 	BasePath  string
 }
 
-// Application contains the initialized application components
+// Application contains the initialized application components and lifecycle handles.
 type Application struct {
-	H        *server.Hertz
-	Config   *appconfig.Config
-	Service  *service.Service
-	BasePath string
+	H              *server.Hertz
+	Config         *appconfig.Config
+	Service        *service.Service
+	BasePath       string
+	SQLDB          *sql.DB
+	RedisClient    *redis.Client
+	TracerProvider tracing.Provider
+	AIEngine       *ai.Engine
 }
 
-// Initialize initializes the application with the given configuration.
+// Shutdown releases all application resources in strict reverse initialization order.
+func (a *Application) Shutdown(ctx context.Context) error {
+	if a == nil {
+		return nil
+	}
+	var errs []error
+	if a.AIEngine != nil {
+		if err := a.AIEngine.Close(ctx); err != nil {
+			errs = append(errs, errors.Wrap(err, "close ai engine"))
+		}
+	}
+	if a.Service != nil {
+		a.Service.CloseDistributedControl()
+	}
+	if a.TracerProvider != nil {
+		if err := a.TracerProvider.Shutdown(ctx); err != nil {
+			errs = append(errs, errors.Wrap(err, "shutdown otel tracer"))
+		}
+	}
+	if a.RedisClient != nil {
+		if err := a.RedisClient.Close(); err != nil {
+			errs = append(errs, errors.Wrap(err, "close redis client"))
+		}
+	}
+	if a.SQLDB != nil {
+		if err := a.SQLDB.Close(); err != nil {
+			errs = append(errs, errors.Wrap(err, "close database"))
+		}
+	}
+	if err := logging.Close(); err != nil {
+		errs = append(errs, errors.Wrap(err, "close logger"))
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	return errs[0]
+}
+
+// Initialize initializes the application with the given configuration file path.
 // backupInstance is nil when the feature is disabled or unsupported.
-func Initialize(configPath string, buildConfig BuildConfig, backupInstance *backup.Instance) (application *Application, err error) {
-	// Load configuration
+func Initialize(configPath string, buildConfig BuildConfig, backupInstance *backup.Instance) (*Application, error) {
 	cfg, err := appconfig.Load(configPath)
 	if err != nil {
 		return nil, err
 	}
+	return InitializeWithConfig(cfg, buildConfig, backupInstance)
+}
 
-	// Initialize logging
+// InitializeWithConfig initializes the application from an already-loaded Config
+// to avoid loading the YAML file twice across startup.
+func InitializeWithConfig(cfg *appconfig.Config, buildConfig BuildConfig, backupInstance *backup.Instance) (application *Application, err error) {
+	if cfg == nil {
+		cfg = &appconfig.Config{}
+	}
+
+	// Initialize unified structured logging (oekit/logx + sink + guardx/logredact)
 	if err := logging.Initialize(&cfg.Log); err != nil {
 		return nil, err
 	}
 
-	// Open database connection
+	// Initialize OpenTelemetry tracing if enabled
+	var tracerProvider tracing.Provider
+	if cfg.Observability.Tracing.Enabled {
+		var initErr error
+		tracerProvider, initErr = tracing.Init(tracing.Config{
+			ServiceName: cfg.Observability.Tracing.ServiceName,
+			Endpoint:    cfg.Observability.Tracing.Endpoint,
+			Insecure:    cfg.Observability.Tracing.Insecure,
+			SampleRate:  cfg.Observability.Tracing.SampleRate,
+			Protocol:    cfg.Observability.Tracing.Protocol,
+			Headers:     cfg.Observability.Tracing.Headers,
+		})
+		if initErr != nil {
+			return nil, errors.Wrap(initErr, "init openTelemetry tracing")
+		}
+		defer func() {
+			if err != nil && tracerProvider != nil {
+				_ = tracerProvider.Shutdown(context.Background())
+			}
+		}()
+	}
+
+	// Check distributed maintenance control plane before touching the business DB.
 	control, err := maintcontrol.New(cfg)
 	if err != nil {
 		return nil, maintcontrol.ErrStartupBlocked
@@ -69,19 +158,22 @@ func Initialize(configPath string, buildConfig BuildConfig, backupInstance *back
 	if err != nil {
 		return nil, maintcontrol.ErrStartupBlocked
 	}
-	db, err := database.Open(cfg.Database)
+
+	db, err := database.OpenWithOptions(cfg.Database, cfg.Observability.Tracing.Enabled)
 	if err != nil {
 		return nil, err
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, errors.Wrap(err, "get underlying sql.DB")
+	}
 	defer func() {
 		if err != nil {
-			if sqlDB, dbErr := db.DB(); dbErr == nil {
-				_ = sqlDB.Close()
-			}
+			_ = sqlDB.Close()
 		}
 	}()
 
-	// Auto migrate database tables
+	// Auto migrate database tables & run idempotent schema migrations.
 	if !checking {
 		if err := db.AutoMigrate(
 			&model.Config{}, &model.Asset{}, &model.Environment{}, &model.Pipeline{},
@@ -90,6 +182,7 @@ func Initialize(configPath string, buildConfig BuildConfig, backupInstance *back
 			&model.ReleaseStorageAttempt{},
 			&model.ScopeLifecycleEvent{},
 			&model.AuthUser{}, &model.AuthSession{},
+			&model.AuditChainEntry{},
 		); err != nil {
 			return nil, err
 		}
@@ -97,74 +190,94 @@ func Initialize(configPath string, buildConfig BuildConfig, backupInstance *back
 		if err := configdb.BackfillConfigRevisions(context.Background(), db); err != nil {
 			return nil, err
 		}
-
-		// Migrate existing configs with default environment_key and pipeline_key
-		// before resolving their scope identities.
 		if err := service.MigrateConfigDefaults(db); err != nil {
 			return nil, err
 		}
-
-		// Assign stable environment/scope identities and replace legacy key
-		// uniqueness with generation-aware constraints.
 		if err := configdb.MigrateScopeIdentity(context.Background(), db); err != nil {
 			return nil, err
 		}
-
-		// Seed only a never-initialized database; deleted defaults stay deleted.
 		if err := service.EnsureSystemDefaults(context.Background(), db); err != nil {
 			return nil, err
 		}
-
-		// Backfill per-scope release counters after scopes and seeds exist.
 		if err := configdb.EnsureReleaseNumbering(context.Background(), db); err != nil {
 			return nil, err
 		}
-
 		if err := database.PrepareConfigAliasConstraint(context.Background(), db); err != nil {
 			return nil, err
 		}
 	}
 
-	// Initialize Redis client (optional)
+	// Initialize Redis client (optional) with OTel instrumentation when enabled.
 	var redisClient *redis.Client
 	if cfg.Redis.Enabled {
 		if cfg.Backup.Distributed.Enabled {
 			cfg.Redis.Namespace = fmt.Sprintf("rb:%s:g%d:", cfg.Backup.Distributed.InstanceID, cfg.Backup.Distributed.Generation)
 		}
 		var redisErr error
-		redisClient, redisErr = appredis.NewClient(cfg.Redis)
+		redisClient, redisErr = appredis.NewClientWithOptions(context.Background(), cfg.Redis, cfg.Observability.Tracing.Enabled)
 		if redisErr != nil {
 			return nil, redisErr
 		}
-		// Note: We don't defer close here because the service will use it throughout its lifecycle
+		defer func() {
+			if err != nil && redisClient != nil {
+				_ = redisClient.Close()
+			}
+		}()
 		writeLock := lock.New(redisClient, "rainbow_bridge:write_lock", 30*time.Second, 60*time.Second)
 		middleware.InitWriteLock(writeLock)
-		log.Printf("Redis distributed write lock enabled (%s)", cfg.Redis.Address)
+		appLog.Info("redis distributed write lock enabled", "address", cfg.Redis.Address)
 	}
 
-	// Use build-time injected BasePath
+	// Build Hertz server options.
 	basePath := appconfig.NormalizeBasePath(buildConfig.BasePath)
 	maxBodyBytes := backup.DefaultLimits().MaxPackageBytes + (64 << 20)
-	if maxInt := int64(^uint(0) >> 1); maxBodyBytes > maxInt {
+	if maxInt := int64(math.MaxInt); maxBodyBytes > maxInt {
 		maxBodyBytes = maxInt
 	}
 	opts := []hconfig.Option{
 		server.WithHostPorts(cfg.Server.Address),
-		// Backup uploads are streamed; ordinary handlers still read their
-		// bounded bodies through the same request API.
 		server.WithStreamBody(true),
-		// Keep the raw multipart stream available to the backup uploader;
-		// ordinary multipart handlers still read it through FormFile.
 		server.WithDisablePreParseMultipartForm(true),
 		server.WithMaxRequestBodySize(int(maxBodyBytes)),
+		server.WithExitWaitTime(5 * time.Second),
 	}
 	if basePath != "" {
 		opts = append(opts, server.WithBasePath(basePath))
 	}
+	var hertzTracing hertzotel.ServerTracing
+	if cfg.Observability.Tracing.Enabled {
+		hertzTracing = hertzotel.NewServerTracing()
+		opts = append(opts, hertzTracing.Option)
+	}
 	h := server.Default(opts...)
 
-	// Create service instance
+	// Create service instance and attach tamper-evident audit ledger
 	svc := service.NewService(db, redisClient, basePath, cfg)
+	var auditLedger *audit.Ledger
+	if auditLedger, err = audit.NewLedger(db); err == nil {
+		svc.SetAuditLedger(auditLedger)
+	} else {
+		appLog.Warn("failed to initialize tamper-evident audit ledger", logx.ErrKey, err)
+	}
+
+	// Initialize goagent-kernel + goagent-runtime AI/Workflow orchestration engine when enabled.
+	var aiEngine *ai.Engine
+	if cfg.AI.Enabled {
+		aiEngine, err = ai.NewEngine(context.Background(), ai.EngineDependencies{
+			DB:          db,
+			Service:     svc,
+			AuditLedger: auditLedger,
+			Config:      cfg.AI,
+		})
+		if err != nil {
+			appLog.Warn("failed to initialize AI orchestration engine", logx.ErrKey, err)
+		}
+	}
+	defer func() {
+		if err != nil && aiEngine != nil {
+			_ = aiEngine.Close(context.Background())
+		}
+	}()
 	if err = svc.OpenAuthenticationRepository(context.Background()); err != nil {
 		return nil, err
 	}
@@ -179,7 +292,7 @@ func Initialize(configPath string, buildConfig BuildConfig, backupInstance *back
 		svc.SetBackupManager(backupInstance.Manager)
 	}
 
-	// 管理员账号与会话必须在上线前就绪:缺首次密码即失败退出,已存在则不覆盖。
+	// Admin auth configuration & bootstraps.
 	authOrigins, err := appconfig.ValidateAuthConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -204,8 +317,6 @@ func Initialize(configPath string, buildConfig BuildConfig, backupInstance *back
 		if err := svc.EnsureAuthSessionsReady(context.Background()); err != nil {
 			return nil, err
 		}
-
-		// 冻结基础结构必须在 HTTP 开放前就绪:协调行 + 存量渠道补初始 unlocked 状态(幂等,不重置既有状态)。
 		if err := svc.EnsureFreezeBootstrap(context.Background()); err != nil {
 			return nil, err
 		}
@@ -219,15 +330,63 @@ func Initialize(configPath string, buildConfig BuildConfig, backupInstance *back
 
 	// Initialize handlers
 	bizrouter.InitHandlers(svc)
+	aihandler.Init(aiEngine, svc, cfg, basePath)
 
 	// Migrate to full asset paths
 	if !checking {
 		if err := svc.MigrateToFullAssetPaths(context.Background()); err != nil {
-			log.Printf("Warning: failed to migrate asset paths: %v", err)
+			appLog.Warn("failed to migrate asset paths", logx.ErrKey, err)
 		}
 	}
 
-	// Register middleware
+	// Mount oekit/middleware standard observability & safety stack with DisableResponseWrap
+	// so existing API JSON contracts remain 100% intact.
+	var promCfg *ekitmw.PrometheusConfig
+	if cfg.Observability.Metrics.Enabled {
+		promCfg = &ekitmw.PrometheusConfig{
+			ServiceName: cfg.Observability.Tracing.ServiceName,
+			Namespace:   "rainbow_bridge",
+		}
+	}
+	h.Use(ekitmw.DefaultMiddleware(ekitmw.StackConfig{
+		SkipPaths:           ekitmw.InfraPaths(),
+		Prometheus:          promCfg,
+		DisableResponseWrap: true,
+		AccessLogOptions: []ekitmw.AccessLogOption{
+			ekitmw.WithAccessLogRedactPathPrefixes(
+				"/api/v1/auth/",
+				"/api/v1/backup/",
+				"/api/v1/maintenance/",
+			),
+		},
+	})...)
+	if cfg.Observability.Tracing.Enabled {
+		h.Use(hertzTracing.Middleware)
+	}
+	if cfg.Observability.Metrics.Enabled {
+		metricsPath := cfg.Observability.Metrics.Path
+		if metricsPath == "" {
+			metricsPath = "/metrics"
+		}
+		h.GET(metricsPath, hertzmetrics.MetricsHandler())
+	}
+
+	// Register health check routes (/healthz) backed by oekit/hertz/health.
+	checkers := []*health.Checker{
+		health.NamedDBChecker("database", sqlDB),
+	}
+	if redisClient != nil {
+		checkers = append(checkers, redischeck.NamedRedisChecker("redis", redisClient))
+	}
+	health.RegisterHealthRoutes(h,
+		health.WithPingPath(""),
+		health.WithHealthPath("/healthz"),
+		health.WithVersionPath(""),
+		health.WithCheckTimeout(3*time.Second),
+		health.WithCheckers(checkers...),
+	)
+
+	// Register domain middleware stack.
 	h.Use(middleware.Recovery())
 	h.Use(middleware.Logging())
 	h.Use(middleware.CORS(&cfg.CORS, authOrigins, basePath, appconfig.AuthEnabled(cfg)))
@@ -238,13 +397,41 @@ func Initialize(configPath string, buildConfig BuildConfig, backupInstance *back
 	// 备份/恢复维护期间拒绝新的业务写入(认证与备份接口本身保持可用)
 	h.Use(middleware.BackupMaintenance(svc))
 
-	// Register routes
+	// Register generated IDL routes and refactored AI/Audit routes.
 	bizrouter.GeneratedRegister(h)
+	aihandler.Register(h)
+
+	// Register internal business-ready endpoint used by maintenance-gateway.
+	h.GET("/internal/business-ready", func(_ context.Context, c *app.RequestContext) {
+		c.Header("Cache-Control", "no-store")
+		c.JSON(consts.StatusOK, map[string]any{
+			"ready":      true,
+			"version":    buildConfig.Version,
+			"instance":   cfg.Backup.Distributed.InstanceID,
+			"generation": cfg.Backup.Distributed.Generation,
+		})
+	})
 
 	return &Application{
-		H:        h,
-		Config:   cfg,
-		Service:  svc,
-		BasePath: basePath,
+		H:              h,
+		Config:         cfg,
+		Service:        svc,
+		BasePath:       basePath,
+		SQLDB:          sqlDB,
+		RedisClient:    redisClient,
+		TracerProvider: tracerProvider,
+		AIEngine:       aiEngine,
 	}, nil
+}
+
+// probeReadyAddr converts wildcard bind addresses (":8080", "0.0.0.0:8080") into a dialable loopback target.
+func probeReadyAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return net.JoinHostPort(host, port)
 }

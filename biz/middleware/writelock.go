@@ -2,14 +2,17 @@ package middleware
 
 import (
 	"context"
-	"log"
 	"net/http"
 
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/oekit/logx"
 	"github.com/yi-nology/rainbow_bridge/pkg/lock"
 )
 
-var globalWriteLock *lock.DistributedLock
+var (
+	globalWriteLock *lock.DistributedLock
+	writeLockLog    = logx.Delegating("middleware/writelock")
+)
 
 // InitWriteLock sets the global distributed write lock instance.
 // When set, all write endpoints will serialize through this lock.
@@ -31,17 +34,19 @@ func writeLockHandler() app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		lockID, err := globalWriteLock.Acquire(ctx)
 		if err != nil {
-			log.Printf("[WriteLock] failed to acquire lock: %v", err)
+			writeLockLog.CtxWarn(ctx, "failed to acquire distributed write lock", logx.ErrKey, err)
 			c.JSON(http.StatusServiceUnavailable, map[string]interface{}{
-				"code": http.StatusServiceUnavailable,
-				"msg":  "service busy, please retry later",
+				"code":       http.StatusServiceUnavailable,
+				"msg":        "service busy, please retry later",
+				"error_type": "LOCK_TIMEOUT",
 			})
 			c.Abort()
 			return
 		}
 		defer func() {
-			if releaseErr := globalWriteLock.Release(ctx, lockID); releaseErr != nil {
-				log.Printf("[WriteLock] failed to release lock: %v", releaseErr)
+			// Use ReleaseUncancelable so client disconnects never strand the Redis lock.
+			if releaseErr := globalWriteLock.SafeRelease(ctx, lockID); releaseErr != nil {
+				writeLockLog.CtxError(ctx, "failed to release distributed write lock", logx.ErrKey, releaseErr)
 			}
 		}()
 		c.Next(ctx)

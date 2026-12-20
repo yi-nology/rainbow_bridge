@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 
+	"github.com/yi-nology/rainbow_bridge/biz/audit"
 	configdb "github.com/yi-nology/rainbow_bridge/biz/dal/db"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/biz/model/common"
@@ -42,6 +44,15 @@ func (s *Service) AddConfigWithIdentity(ctx context.Context, req *common.Resourc
 		return nil, err
 	}
 	s.logic.invalidateConfigCaches(context.WithoutCancel(ctx), []model.Config{*entity})
+	scopeLabel := strings.TrimSpace(entity.EnvironmentKey) + "/" + strings.TrimSpace(entity.PipelineKey)
+	s.RecordAudit(ctx, audit.EntryInput{
+		Action:       "config.create",
+		ResourceType: "config",
+		ResourceID:   entity.ResourceKey,
+		Scope:        scopeLabel,
+		Summary:      "created config " + entity.ResourceKey,
+		Detail:       map[string]any{"alias": entity.Alias, "type": entity.Type},
+	})
 	return s.decorateConfig(modelConfigToPB(entity)), nil
 }
 
@@ -86,6 +97,15 @@ func (s *Service) UpdateConfigWithIdentity(ctx context.Context, req *common.Reso
 		return nil, err
 	}
 	s.logic.invalidateConfigCaches(context.WithoutCancel(ctx), []model.Config{*entity})
+	scopeLabel := entity.EnvironmentKey + "/" + entity.PipelineKey
+	s.RecordAudit(ctx, audit.EntryInput{
+		Action:       "config.update",
+		ResourceType: "config",
+		ResourceID:   entity.ResourceKey,
+		Scope:        scopeLabel,
+		Summary:      "updated config " + entity.ResourceKey,
+		Detail:       map[string]any{"alias": entity.Alias, "type": entity.Type, "is_perm": entity.IsPerm},
+	})
 	return s.decorateConfig(modelConfigToPB(updated)), nil
 }
 
@@ -129,6 +149,13 @@ func (s *Service) DeleteConfigWithIdentity(ctx context.Context, environmentKey, 
 		return err
 	}
 	s.logic.invalidateConfigCaches(context.WithoutCancel(ctx), []model.Config{deleted})
+	s.RecordAudit(ctx, audit.EntryInput{
+		Action:       "config.delete",
+		ResourceType: "config",
+		ResourceID:   resourceKey,
+		Scope:        environmentKey + "/" + pipelineKey,
+		Summary:      "deleted config " + resourceKey,
+	})
 	return nil
 }
 

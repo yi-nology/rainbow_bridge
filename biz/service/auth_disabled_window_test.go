@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -72,7 +72,7 @@ func TestLoginMintsNoSessionWhileAuthDisabled(t *testing.T) {
 // 不能以 RAINBOW_ADMIN_INITIAL_PASSWORD is required 启动失败。
 func TestAuthBootstrapPreconditionSurvivesAuthFreeStart(t *testing.T) {
 	t.Chdir(t.TempDir())
-	conn, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "auth-bootstrap.db")+"?_pragma=busy_timeout(10000)"),
+	conn, err := gorm.Open(database.OpenSQLiteDialector(filepath.Join(t.TempDir(), "auth-bootstrap.db")+"?_pragma=busy_timeout(10000)"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"gorm.io/gorm"
 )
@@ -12,7 +11,7 @@ import (
 func TestConfigAliasUpgrade(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		t.Run(map[bool]string{false: "clean", true: "conflicts"}[conflict], func(t *testing.T) {
-			db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+			db, err := gorm.Open(OpenSQLiteDialector(":memory:"), &gorm.Config{})
 			if err != nil {
 				t.Fatal(err)
 			}

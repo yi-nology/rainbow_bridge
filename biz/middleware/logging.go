@@ -1,41 +1,18 @@
 package middleware
 
 import (
-	"context"
-	"time"
-
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
+	ekitmw "github.com/oekit/middleware"
 )
 
-// Logging returns a middleware that logs request and response information with structured data.
+// Logging returns a structured access-logging middleware backed by oekit/middleware.
+// Sensitive management path prefixes (auth, backup, maintenance) are redacted before logging.
 func Logging() app.HandlerFunc {
-	return func(ctx context.Context, c *app.RequestContext) {
-		start := time.Now()
-
-		// Process request
-		c.Next(ctx)
-
-		// Calculate latency
-		latency := time.Since(start)
-
-		// Get request details
-		method := string(c.Request.Method())
-		path := string(c.Request.URI().Path())
-		statusCode := c.Response.StatusCode()
-		clientIP := c.ClientIP()
-		userAgent := string(c.Request.Header.UserAgent())
-		contentType := string(c.Request.Header.Get("Content-Type"))
-
-		// Log the request with structured data
-		hlog.CtxInfof(ctx, "%s %s %d %v %s %s %s",
-			method,
-			path,
-			statusCode,
-			latency,
-			clientIP,
-			userAgent,
-			contentType,
-		)
-	}
+	return ekitmw.AccessLogMiddleware(
+		ekitmw.WithAccessLogRedactPathPrefixes(
+			"/api/v1/auth/",
+			"/api/v1/backup/",
+			"/api/v1/maintenance/",
+		),
+	)
 }

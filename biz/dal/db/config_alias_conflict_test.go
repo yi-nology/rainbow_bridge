@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/glebarez/sqlite"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"gorm.io/gorm"
@@ -18,7 +17,7 @@ import (
 // 该分支永不命中。本测试走真实索引(PrepareConfigAliasConstraint),不依赖
 // 人工构造的错误消息。
 func TestConfigAliasConflictClassifiedOnSQLite(t *testing.T) {
-	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	conn, err := gorm.Open(database.OpenSQLiteDialector(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}

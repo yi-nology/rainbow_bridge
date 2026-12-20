@@ -8,7 +8,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
 	"gorm.io/gorm"
@@ -16,7 +16,7 @@ import (
 
 func TestBinaryDownloadHTTPStatus(t *testing.T) {
 	t.Chdir(t.TempDir())
-	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	conn, err := gorm.Open(database.OpenSQLiteDialector(":memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

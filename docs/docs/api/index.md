@@ -1,6 +1,6 @@
 # API 接口文档
 
-虹桥计划提供完整的 RESTful API 接口，用于配置管理、资源分发和版本发布。本文对应 Fork 的 main_v1 当前功能。范围身份/删除重建见 [范围身份、删除与同名重建](scope-identity.md)；发布差异与集中发布流程见 [发布差异与集中发布流程](release-compare.md)；导出来源见 [导出来源与迁移归档](transfer-export.md)；整机业务备份、上传校验与重启恢复见 [整机业务备份与恢复 API](backup.md)。
+虹桥计划提供完整的 RESTful API 接口，用于配置管理、资源分发和版本发布。本文对应 Fork 的 main_v1 当前功能。范围身份/删除重建见 [范围身份、删除与同名重建](scope-identity.md)；发布差异与集中发布流程见 [发布差异与集中发布流程](release-compare.md)；导出来源见 [导出来源与迁移归档](transfer-export.md)；整机业务备份、上传校验与重启恢复见 [整机业务备份与恢复 API](backup.md)；智能审阅工作流、运维助手会话、SSE 事件流、健康检查/指标及 SHA-256 防篡改审计账本见 [智能编排、AI 审阅与防篡改审计 API](ai-audit.md)。
 
 ## 📚 接口概览
 

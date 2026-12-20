@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -31,7 +31,7 @@ type sessionFixture struct {
 func newSessionFixture(t *testing.T) *sessionFixture {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	conn, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "auth-session.db")+"?_pragma=busy_timeout(10000)"),
+	conn, err := gorm.Open(database.OpenSQLiteDialector(filepath.Join(t.TempDir(), "auth-session.db")+"?_pragma=busy_timeout(10000)"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)

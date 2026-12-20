@@ -1,14 +1,16 @@
 package config
 
 import (
-	"fmt"
-	"log"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
-	"gopkg.in/yaml.v3"
+	"github.com/oagentkit/guardx/logredact"
+	ekitconfig "github.com/oekit/core/config"
+	"github.com/oekit/logx"
+	"github.com/oekit/pkg/errors"
 )
 
 // Config captures service level configuration loaded from config.yaml.
@@ -24,6 +26,8 @@ type Config struct {
 	ReleaseStorage ReleaseStorageConfig `yaml:"release_storage"`
 	Backup         BackupConfig         `yaml:"backup"`
 	Log            LogConfig            `yaml:"log"`
+	Observability  ObservabilityConfig  `yaml:"observability"`
+	AI             AIConfig             `yaml:"ai"`
 }
 
 // BackupConfig controls the whole-instance business backup feature.
@@ -31,8 +35,8 @@ type Config struct {
 // absolute path outside the replaceable <cwd>/data business root.
 type BackupConfig struct {
 	Distributed       DistributedBackupConfig `yaml:"distributed"`
-	Enabled           bool                    `yaml:"enabled"`
-	ControlDir        string                  `yaml:"control_dir"`
+	Enabled           bool                    `yaml:"enabled" env:"RAINBOW_BACKUP_ENABLED"`
+	ControlDir        string                  `yaml:"control_dir" env:"RAINBOW_BACKUP_CONTROL_DIR"`
 	RollbackKeepCount int                     `yaml:"rollback_keep_count"` // default 3, allowed 1-20
 }
 
@@ -48,7 +52,7 @@ func NormalizeBackupRollbackKeepCount(value int) (int, error) {
 		return DefaultBackupRollbackKeepCount, nil
 	}
 	if value < 1 || value > MaxBackupRollbackKeepCount {
-		return 0, fmt.Errorf("backup.rollback_keep_count must be between 1 and %d, got %d",
+		return 0, errors.Newf("backup.rollback_keep_count must be between 1 and %d, got %d",
 			MaxBackupRollbackKeepCount, value)
 	}
 	return value, nil
@@ -56,14 +60,14 @@ func NormalizeBackupRollbackKeepCount(value int) (int, error) {
 
 // LogConfig defines logging configuration.
 type LogConfig struct {
-	Level      string `yaml:"level"`       // debug, info, warn, error
-	Output     string `yaml:"output"`      // stdout, file
-	File       string `yaml:"file"`        // log file path
-	MaxSize    int    `yaml:"max_size"`    // max file size in MB
-	MaxBackups int    `yaml:"max_backups"` // max number of backup files
-	MaxAge     int    `yaml:"max_age"`     // max age in days
-	Compress   bool   `yaml:"compress"`    // compress old logs
-	JSON       bool   `yaml:"json"`        // use JSON format
+	Level      string `yaml:"level" env:"LOG_LEVEL"` // debug, info, warn, error
+	Output     string `yaml:"output"`               // stdout, file, both
+	File       string `yaml:"file" env:"LOG_FILE"`   // log file path
+	MaxSize    int    `yaml:"max_size"`              // max file size in MB
+	MaxBackups int    `yaml:"max_backups"`           // max number of backup files
+	MaxAge     int    `yaml:"max_age"`               // max age in days
+	Compress   bool   `yaml:"compress"`              // compress old logs
+	JSON       bool   `yaml:"json" env:"LOG_JSON"`   // use JSON format
 }
 
 // StorageConfig defines storage backend configuration.
@@ -80,22 +84,22 @@ type ReleaseStorageConfig struct {
 
 // MinioConfig contains MinIO specific connection details.
 type MinioConfig struct {
-	Endpoint  string `yaml:"endpoint"`
-	AccessKey string `yaml:"access_key"`
-	SecretKey string `yaml:"secret_key"`
-	UseSSL    bool   `yaml:"use_ssl"`
-	Bucket    string `yaml:"bucket"`
-	Region    string `yaml:"region"`
+	Endpoint  string `yaml:"endpoint" env:"RAINBOW_MINIO_ENDPOINT"`
+	AccessKey string `yaml:"access_key" env:"RAINBOW_MINIO_ACCESS_KEY"`
+	SecretKey string `yaml:"secret_key" env:"RAINBOW_MINIO_SECRET_KEY"`
+	UseSSL    bool   `yaml:"use_ssl" env:"RAINBOW_MINIO_USE_SSL"`
+	Bucket    string `yaml:"bucket" env:"RAINBOW_MINIO_BUCKET"`
+	Region    string `yaml:"region" env:"RAINBOW_MINIO_REGION"`
 }
 
 // RedisConfig defines Redis connection settings for distributed locking.
 type RedisConfig struct {
 	// Namespace is derived from the independent maintenance generation, never restored data.
 	Namespace string `yaml:"-"`
-	Enabled   bool   `yaml:"enabled"`
-	Address   string `yaml:"address"`
-	Password  string `yaml:"password"`
-	DB        int    `yaml:"db"`
+	Enabled   bool   `yaml:"enabled" env:"RAINBOW_REDIS_ENABLED"`
+	Address   string `yaml:"address" env:"RAINBOW_REDIS_ADDRESS"`
+	Password  string `yaml:"password" env:"RAINBOW_REDIS_PASSWORD"`
+	DB        int    `yaml:"db" env:"RAINBOW_REDIS_DB"`
 }
 
 // AuthConfig defines admin login session settings.
@@ -134,34 +138,44 @@ type IntranetConfig struct {
 
 // ServerConfig defines HTTP server options.
 type ServerConfig struct {
-	Address  string `yaml:"address"`
-	BasePath string `yaml:"base_path"`
+	Address  string `yaml:"address" env:"SERVER_ADDRESS"`
+	BasePath string `yaml:"base_path" env:"BASE_PATH"`
 }
 
 // DatabaseConfig defines the database backend configuration.
 type DatabaseConfig struct {
-	Driver   string         `yaml:"driver"`
-	SQLite   SQLiteConfig   `yaml:"sqlite"`
-	MySQL    MySQLConfig    `yaml:"mysql"`
-	Postgres PostgresConfig `yaml:"postgres"`
+	Driver   string            `yaml:"driver" env:"RAINBOW_DB_DRIVER"`
+	Pool     DatabasePoolConfig `yaml:"pool"`
+	SQLite   SQLiteConfig      `yaml:"sqlite"`
+	MySQL    MySQLConfig       `yaml:"mysql"`
+	Postgres PostgresConfig    `yaml:"postgres"`
+}
+
+// DatabasePoolConfig defines optional SQL connection pool tuning.
+type DatabasePoolConfig struct {
+	MaxOpenConns    int    `yaml:"max_open_conns"`
+	MaxIdleConns    int    `yaml:"max_idle_conns"`
+	ConnMaxLifetime string `yaml:"conn_max_lifetime"`
+	ConnMaxIdleTime string `yaml:"conn_max_idle_time"`
 }
 
 // SQLiteConfig contains SQLite specific settings.
 type SQLiteConfig struct {
-	Path string `yaml:"path"`
+	Path string `yaml:"path" env:"RAINBOW_SQLITE_PATH"`
 }
 
 // MySQLConfig contains MySQL specific connection details.
 type MySQLConfig struct {
-	DSN string `yaml:"dsn"`
+	DSN string `yaml:"dsn" env:"RAINBOW_MYSQL_DSN"`
 }
 
 // PostgresConfig contains PostgreSQL specific connection details.
 type PostgresConfig struct {
-	DSN string `yaml:"dsn"`
+	DSN string `yaml:"dsn" env:"RAINBOW_POSTGRES_DSN"`
 }
 
-// Load reads a YAML configuration file from the provided path.
+// Load reads a YAML configuration file from the provided path using
+// oekit/core/config strict decoding and 12-factor environment overlay.
 // If the path is absolute, it reads directly from that path.
 // If the path is relative, it searches in the current working directory first,
 // then next to the binary executable.
@@ -175,39 +189,53 @@ func Load(name string) (*Config, error) {
 		configPath = findConfigFile(name)
 	}
 	if configPath == "" {
-		log.Printf("Warning: config file %q not found, using defaults", name)
-		ApplyAuthDefaults(cfg)
-		if _, err := ValidateAuthConfig(cfg); err != nil {
+		logx.Default().Warn("config file not found, using defaults", "file", name)
+		applyDefaults(cfg)
+		if err := applyEnvOverlay(cfg); err != nil {
 			return nil, err
 		}
-		if err := validateBackupConfig(cfg); err != nil {
+		if err := validateLoadedConfig(cfg); err != nil {
 			return nil, err
 		}
 		return cfg, nil
 	}
 
-	log.Printf("Loading config from: %s", configPath)
-	f, err := os.Open(configPath)
-	if err != nil {
-		return nil, fmt.Errorf("open config: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
+	logx.Default().Info("loading configuration", "path", configPath)
 	var parsed Config
-	decoder := yaml.NewDecoder(f)
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&parsed); err != nil {
-		return nil, fmt.Errorf("decode config: %w", err)
+	if err := ekitconfig.LoadFile(configPath, &parsed, ekitconfig.WithStrict()); err != nil {
+		return nil, errors.Wrap(err, "decode config", "path", configPath)
 	}
 	applyDefaults(&parsed)
-	ApplyAuthDefaults(&parsed)
-	if _, err := ValidateAuthConfig(&parsed); err != nil {
+	if err := applyEnvOverlay(&parsed); err != nil {
 		return nil, err
 	}
-	if err := validateBackupConfig(&parsed); err != nil {
+	if err := validateLoadedConfig(&parsed); err != nil {
 		return nil, err
 	}
 	return &parsed, nil
+}
+
+func applyEnvOverlay(cfg *Config) error {
+	if err := ekitconfig.ApplyEnvOverlay(cfg, ekitconfig.WithLenientEnv()); err != nil {
+		return errors.Wrap(err, "apply env overlay")
+	}
+	return nil
+}
+
+func validateLoadedConfig(cfg *Config) error {
+	if _, err := ValidateAuthConfig(cfg); err != nil {
+		return err
+	}
+	if err := validateBackupConfig(cfg); err != nil {
+		return err
+	}
+	if err := validateObservabilityConfig(cfg); err != nil {
+		return err
+	}
+	if err := validateAIConfig(cfg); err != nil {
+		return err
+	}
+	return nil
 }
 
 func validateBackupConfig(cfg *Config) error {
@@ -219,11 +247,114 @@ func validateBackupConfig(cfg *Config) error {
 	return nil
 }
 
+// RedactedSummary returns a secret-free key-value view of Config for safe startup logging.
+func (c *Config) RedactedSummary() map[string]any {
+	if c == nil {
+		return nil
+	}
+	return map[string]any{
+		"server_address":    c.Server.Address,
+		"server_base_path":  c.Server.BasePath,
+		"database_driver":   c.Database.Driver,
+		"storage_type":      c.Storage.Type,
+		"redis_enabled":     c.Redis.Enabled,
+		"auth_enabled":      AuthEnabled(c),
+		"backup_enabled":    c.Backup.Enabled,
+		"maintenance_ctrl":  c.Backup.Distributed.Enabled,
+		"metrics_enabled":   c.Observability.Metrics.Enabled,
+		"tracing_enabled":   c.Observability.Tracing.Enabled,
+		"ai_enabled":        c.AI.Enabled,
+		"ai_llm_provider":   logredact.Redact(c.AI.LLM.Provider),
+		"ai_llm_model":      logredact.Redact(c.AI.LLM.Model),
+		"ai_llm_configured": strings.TrimSpace(c.AI.LLM.BaseURL) != "" && strings.TrimSpace(c.AI.LLM.APIKey) != "",
+		"log_level":         c.Log.Level,
+		"log_json":          c.Log.JSON,
+	}
+}
+
+// DatabasePoolLifetimes returns parsed connection lifetime durations with safe defaults.
+func (p DatabasePoolConfig) DatabasePoolLifetimes() (maxLifetime, maxIdleTime time.Duration) {
+	maxLifetime = time.Hour
+	maxIdleTime = 30 * time.Minute
+	if strings.TrimSpace(p.ConnMaxLifetime) != "" {
+		if d := ekitconfig.ParseDuration(p.ConnMaxLifetime, time.Hour); d > 0 {
+			maxLifetime = d
+		}
+	}
+	if strings.TrimSpace(p.ConnMaxIdleTime) != "" {
+		if d := ekitconfig.ParseDuration(p.ConnMaxIdleTime, 30*time.Minute); d > 0 {
+			maxIdleTime = d
+		}
+	}
+	return maxLifetime, maxIdleTime
+}
+
+// DefaultAllowedMIMETypes returns the single source of truth for allowed asset upload MIME types.
+func DefaultAllowedMIMETypes() []string {
+	return []string{
+		// 常见图片格式
+		"image/jpeg",               // .jpg, .jpeg
+		"image/png",                // .png
+		"image/gif",                // .gif
+		"image/webp",               // .webp
+		"image/svg+xml",            // .svg
+		"image/bmp",                // .bmp
+		"image/x-ms-bmp",           // .bmp (Windows)
+		"image/tiff",               // .tif, .tiff
+		"image/x-icon",             // .ico
+		"image/vnd.microsoft.icon", // .ico
+		"image/heic",               // .heic (iOS)
+		"image/heif",               // .heif
+		// 压缩包格式
+		"application/zip",              // .zip
+		"application/x-zip-compressed", // .zip
+		"application/x-rar-compressed", // .rar
+		"application/x-7z-compressed",  // .7z
+		"application/x-tar",            // .tar
+		"application/gzip",             // .gz
+		"application/x-gzip",           // .gz
+		"application/x-bzip2",          // .bz2
+		// 字体文件格式
+		"font/ttf",               // .ttf
+		"font/otf",               // .otf
+		"font/woff",              // .woff
+		"font/woff2",             // .woff2
+		"application/x-font-ttf", // .ttf
+		"application/x-font-otf", // .otf
+		"application/font-woff",  // .woff
+		"application/font-woff2", // .woff2
+		// 文档格式
+		"application/pdf",    // .pdf
+		"application/msword", // .doc
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document", // .docx
+		"application/vnd.ms-excel", // .xls
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",         // .xlsx
+		"application/vnd.ms-powerpoint",                                             // .ppt
+		"application/vnd.openxmlformats-officedocument.presentationml.presentation", // .pptx
+		// 文本格式
+		"text/plain",       // .txt
+		"text/csv",         // .csv
+		"text/html",        // .html
+		"text/css",         // .css
+		"text/javascript",  // .js
+		"application/json", // .json
+		"application/xml",  // .xml
+		"text/xml",         // .xml
+		// 音视频格式
+		"audio/mpeg",      // .mp3
+		"audio/wav",       // .wav
+		"audio/ogg",       // .ogg
+		"video/mp4",       // .mp4
+		"video/mpeg",      // .mpeg
+		"video/webm",      // .webm
+		"video/quicktime", // .mov
+	}
+}
+
 func defaultConfig() *Config {
 	return &Config{
 		Server: ServerConfig{
 			Address: ":8080",
-			// BasePath removed - now injected at build time
 		},
 		Database: DatabaseConfig{
 			Driver: "sqlite",
@@ -241,75 +372,15 @@ func defaultConfig() *Config {
 			Enabled: false,
 		},
 		Upload: UploadConfig{
-			MaxSize: 10 * 1024 * 1024, // 10MB
-			AllowedTypes: []string{
-				// 常见图片格式
-				"image/jpeg",               // .jpg, .jpeg
-				"image/png",                // .png
-				"image/gif",                // .gif
-				"image/webp",               // .webp
-				"image/svg+xml",            // .svg
-				"image/bmp",                // .bmp
-				"image/x-ms-bmp",           // .bmp (Windows)
-				"image/tiff",               // .tif, .tiff
-				"image/x-icon",             // .ico
-				"image/vnd.microsoft.icon", // .ico
-				"image/heic",               // .heic (iOS)
-				"image/heif",               // .heif
-				// 压缩包格式
-				"application/zip",              // .zip
-				"application/x-zip-compressed", // .zip
-				"application/x-rar-compressed", // .rar
-				"application/x-7z-compressed",  // .7z
-				"application/x-tar",            // .tar
-				"application/gzip",             // .gz
-				"application/x-gzip",           // .gz
-				"application/x-bzip2",          // .bz2
-				// 字体文件格式
-				"font/ttf",               // .ttf
-				"font/otf",               // .otf
-				"font/woff",              // .woff
-				"font/woff2",             // .woff2
-				"application/x-font-ttf", // .ttf
-				"application/x-font-otf", // .otf
-				"application/font-woff",  // .woff
-				"application/font-woff2", // .woff2
-				// 文档格式
-				"application/pdf",    // .pdf
-				"application/msword", // .doc
-				"application/vnd.openxmlformats-officedocument.wordprocessingml.document", // .docx
-				"application/vnd.ms-excel", // .xls
-				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",         // .xlsx
-				"application/vnd.ms-powerpoint",                                             // .ppt
-				"application/vnd.openxmlformats-officedocument.presentationml.presentation", // .pptx
-				// 文本格式
-				"text/plain",       // .txt
-				"text/csv",         // .csv
-				"text/html",        // .html
-				"text/css",         // .css
-				"text/javascript",  // .js
-				"application/json", // .json
-				"application/xml",  // .xml
-				"text/xml",         // .xml
-				// 音视频格式
-				"audio/mpeg",      // .mp3
-				"audio/wav",       // .wav
-				"audio/ogg",       // .ogg
-				"video/mp4",       // .mp4
-				"video/mpeg",      // .mpeg
-				"video/webm",      // .webm
-				"video/quicktime", // .mov
-			},
+			MaxSize:      10 * 1024 * 1024, // 10MB
+			AllowedTypes: DefaultAllowedMIMETypes(),
 		},
 		Storage: StorageConfig{
 			Type: "local",
 			Minio: MinioConfig{
-				Endpoint:  "localhost:9000",
-				AccessKey: "minioadmin",
-				SecretKey: "minioadmin123",
-				UseSSL:    false,
-				Bucket:    "rainbow-bridge",
-				Region:    "us-east-1",
+				Endpoint: "localhost:9000",
+				Bucket:   "rainbow-bridge",
+				Region:   "us-east-1",
 			},
 		},
 		Log: LogConfig{
@@ -341,17 +412,14 @@ func applyDefaults(cfg *Config) {
 	if cfg.Storage.Minio.Endpoint == "" {
 		cfg.Storage.Minio.Endpoint = "localhost:9000"
 	}
-	if cfg.Storage.Minio.AccessKey == "" {
-		cfg.Storage.Minio.AccessKey = "minioadmin"
-	}
-	if cfg.Storage.Minio.SecretKey == "" {
-		cfg.Storage.Minio.SecretKey = "minioadmin123"
-	}
 	if cfg.Storage.Minio.Bucket == "" {
 		cfg.Storage.Minio.Bucket = "rainbow-bridge"
 	}
 	if cfg.Storage.Minio.Region == "" {
 		cfg.Storage.Minio.Region = "us-east-1"
+	}
+	if len(cfg.Upload.AllowedTypes) == 0 {
+		cfg.Upload.AllowedTypes = DefaultAllowedMIMETypes()
 	}
 	if cfg.Log.Level == "" {
 		cfg.Log.Level = "info"
@@ -374,18 +442,19 @@ func applyDefaults(cfg *Config) {
 	if cfg.Backup.RollbackKeepCount == 0 {
 		cfg.Backup.RollbackKeepCount = DefaultBackupRollbackKeepCount
 	}
+	ApplyAuthDefaults(cfg)
+	applyObservabilityDefaults(&cfg.Observability)
+	applyAIDefaults(&cfg.AI)
 }
 
 // findConfigFile searches for a config file in the current directory first,
 // then next to the binary executable. Returns the full path or empty string.
 func findConfigFile(name string) string {
-	// 1. Current working directory
 	if _, err := os.Stat(name); err == nil {
 		abs, _ := filepath.Abs(name)
 		return abs
 	}
 
-	// 2. Next to the binary executable
 	exe, err := os.Executable()
 	if err == nil {
 		exeDir := filepath.Dir(exe)
@@ -399,12 +468,6 @@ func findConfigFile(name string) string {
 }
 
 // NormalizeBasePath cleans up user input and returns a URL path prefix suitable for routing.
-// Examples:
-//
-//	"", "/", " ."        -> ""
-//	"rainbow"            -> "/rainbow"
-//	"/rainbow/"          -> "/rainbow"
-//	"/nested/prefix/"    -> "/nested/prefix"
 func NormalizeBasePath(input string) string {
 	trimmed := strings.TrimSpace(input)
 	if trimmed == "" {

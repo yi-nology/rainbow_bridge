@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 )
 
@@ -21,15 +20,6 @@ type releaseSource struct {
 	ETag      string
 	VersionID string
 	MinIO     bool
-}
-
-func (s *Service) releaseMinioClient() (*minio.Client, error) {
-	if s.config == nil || s.config.Storage.Type != "minio" {
-		return nil, errors.New("MinIO source is not configured")
-	}
-	cfg := s.config.Storage.Minio
-	// Reading a release source must not create a bucket or use a background context.
-	return minio.New(cfg.Endpoint, &minio.Options{Creds: credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""), Secure: cfg.UseSSL, Region: cfg.Region})
 }
 
 func (s *Service) inspectReleaseSource(ctx context.Context, asset *model.Asset) (releaseSource, error) {

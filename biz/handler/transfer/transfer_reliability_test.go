@@ -8,7 +8,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	confighandler "github.com/yi-nology/rainbow_bridge/biz/handler/config"
 	"github.com/yi-nology/rainbow_bridge/biz/model/common"
@@ -22,7 +22,7 @@ import (
 )
 
 func TestHTTPConfigCreateAndImportSummary(t *testing.T) {
-	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	conn, err := gorm.Open(database.OpenSQLiteDialector(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,12 +6,19 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/oekit/concurrency/singleflight"
+	"github.com/oekit/logx"
 	configdb "github.com/yi-nology/rainbow_bridge/biz/dal/db"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/pkg/common"
 	"github.com/yi-nology/rainbow_bridge/pkg/redis"
 
 	"gorm.io/gorm"
+)
+
+var (
+	configLog      = logx.Delegating("service/config")
+	configMapFlight singleflight.Flight[[]model.Config]
 )
 
 // --------------------- Config Operations ---------------------
@@ -129,7 +136,7 @@ func (l *Logic) GetConfig(ctx context.Context, environmentKey, pipelineKey, reso
 	}
 	cfg.ScopeID = scopeID
 	if err := redis.Set(ctx, l.redisClient, cacheKey, cfg, time.Hour); err != nil {
-		fmt.Printf("Failed to cache config: %v\n", err)
+		configLog.CtxWarn(ctx, "failed to cache config", "key", cacheKey, logx.ErrKey, err)
 	}
 	return cfg, nil
 }
@@ -159,43 +166,57 @@ func (l *Logic) ListConfigs(ctx context.Context, environmentKey, pipelineKey, mi
 		configs[i].ScopeID = scopeID
 	}
 	if err := redis.Set(ctx, l.redisClient, cacheKey, configs, 30*time.Minute); err != nil {
-		fmt.Printf("Failed to cache config list: %v\n", err)
+		configLog.CtxWarn(ctx, "failed to cache config list", "key", cacheKey, logx.ErrKey, err)
 	}
 	return configs, nil
 }
 
+// ListConfigsAsMap returns alias -> content for the scope.
+// Security invariant: Redis caches the raw unfiltered []model.Config slice under scopeID
+// (never a caller-filtered map) and coalesces concurrent misses via singleflight;
+// is_perm filtering is applied per request after cache resolution to prevent cross-user cache poisoning.
 func (l *Logic) ListConfigsAsMap(ctx context.Context, environmentKey, pipelineKey string) (map[string]any, error) {
 	scopeID, err := configdb.ActiveScopeID(ctx, l.db, environmentKey, pipelineKey)
 	if err != nil {
 		return nil, err
 	}
 	cacheKey := redis.GenerateScopedConfigMapKey(scopeID)
-	var cachedMap map[string]any
-	found, err := redis.Get(ctx, l.redisClient, cacheKey, &cachedMap)
-	if err == nil && found {
-		return cachedMap, nil
+	loadScopeConfigs := func(loadCtx context.Context) ([]model.Config, error) {
+		var raw []model.Config
+		found, cacheErr := redis.Get(loadCtx, l.redisClient, cacheKey, &raw)
+		if cacheErr == nil && found {
+			return raw, nil
+		}
+		data, dbErr := l.configDAO.ListByScopeWithFilter(loadCtx, l.db, scopeID, "", 0, 0)
+		if dbErr != nil {
+			return nil, dbErr
+		}
+		if err := redis.Set(context.WithoutCancel(loadCtx), l.redisClient, cacheKey, data, time.Hour); err != nil {
+			configLog.CtxWarn(loadCtx, "failed to cache raw config list", "key", cacheKey, logx.ErrKey, err)
+		}
+		return data, nil
 	}
-	data, err := l.configDAO.ListByScopeWithFilter(ctx, l.db, scopeID, "", 0, 0)
+
+	var data []model.Config
+	if l.redisClient != nil {
+		data, err = configMapFlight.Do(ctx, cacheKey, loadScopeConfigs)
+	} else {
+		data, err = loadScopeConfigs(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
-	userID, ok := common.GetUserID(ctx)
-	if !ok || userID == 0 {
-		filtered := make([]model.Config, 0, len(data))
-		for _, res := range data {
-			if res.IsPerm {
-				continue
-			}
-			filtered = append(filtered, res)
-		}
-		data = filtered
-	}
+
+	_, hasAdmin := AdminIdentityFrom(ctx)
+	userID, hasUser := common.GetUserID(ctx)
+	privileged := hasAdmin || (hasUser && userID > 0)
+
 	result := make(map[string]any, len(data))
 	for _, res := range data {
+		if res.IsPerm && !privileged {
+			continue
+		}
 		result[res.Alias] = res.Content
-	}
-	if err := redis.Set(ctx, l.redisClient, cacheKey, result, time.Hour); err != nil {
-		fmt.Printf("Failed to cache config map: %v\n", err)
 	}
 	return result, nil
 }

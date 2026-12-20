@@ -44,6 +44,16 @@ const routes: RouteRecordRaw[] = [
     name: 'Releases',
     component: () => import('@/views/ReleasesPage.vue'),
   },
+  {
+    path: '/ai',
+    name: 'AiWorkbench',
+    component: () => import('@/views/AiWorkbenchPage.vue'),
+  },
+  {
+    path: '/audit',
+    name: 'AuditChain',
+    component: () => import('@/views/AuditChainPage.vue'),
+  },
 ]
 
 const router = createRouter({

@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"gorm.io/gorm"
 )
 
 func TestConfigUpdateWhitelistAndDescriptionZero(t *testing.T) {
-	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	conn, err := gorm.Open(database.OpenSQLiteDialector(":memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

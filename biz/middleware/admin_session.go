@@ -84,6 +84,10 @@ func isAuthEndpoint(method, path string) bool {
 
 // requiresCSRF 判定该方法是否属于会改变状态的管理操作。
 func requiresCSRF(method string) bool {
+	return isMutatingMethod(method)
+}
+
+func isMutatingMethod(method string) bool {
 	switch method {
 	case consts.MethodGet, consts.MethodHead, consts.MethodOptions:
 		return false

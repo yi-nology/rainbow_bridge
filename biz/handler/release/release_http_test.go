@@ -11,7 +11,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/google/uuid"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"github.com/yi-nology/rainbow_bridge/biz/middleware"
@@ -47,7 +47,7 @@ func newHandlerFixture(t *testing.T) *handlerFixture {
 	t.Setenv(service.FreezeAdminTokenEnv, handlerTestToken)
 	t.Chdir(t.TempDir())
 
-	conn, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "release-http.db")+"?_pragma=busy_timeout(10000)"),
+	conn, err := gorm.Open(database.OpenSQLiteDialector(filepath.Join(t.TempDir(), "release-http.db")+"?_pragma=busy_timeout(10000)"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)

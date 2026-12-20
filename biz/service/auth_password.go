@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -8,9 +9,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/oekit/concurrency/singleflight"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -125,27 +127,36 @@ func verifyAdminPassword(encoded, password string) (bool, error) {
 }
 
 // authVirtualHash 是未知账号时用于固定开销校验的假哈希:避免明显的快速返回差异。
-// 首次使用时生成一次,参数与真实哈希一致。
-// 生成由 sync.Once 守护:并发首登只做一次 Argon2 计算,所有调用方拿到同一份哈希,
-// 且 Do 的完成边保证后续读取不会被数据竞争探测器命中(issue #35)。
+// 首次使用时经 oekit/concurrency/singleflight 合并生成一次,参数与真实哈希一致,
+// 确保并发首登只做一次 Argon2 计算且无数据竞争(issue #35)。
 var (
-	authVirtualHashInit  sync.Once
-	authVirtualHashValue string
+	authVirtualHashFlight singleflight.Flight[string]
+	authVirtualHashCached atomic.Pointer[string]
 )
 
 func authVirtualHashOnce() string {
-	authVirtualHashInit.Do(func() {
-		hash, err := hashAdminPassword("rainbow-bridge-virtual-password-placeholder")
-		if err != nil {
-			return
+	if cached := authVirtualHashCached.Load(); cached != nil {
+		return *cached
+	}
+	hash, err := authVirtualHashFlight.Do(context.Background(), "argon2-virtual-hash", func(_ context.Context) (string, error) {
+		if cached := authVirtualHashCached.Load(); cached != nil {
+			return *cached, nil
 		}
-		authVirtualHashValue = hash
+		generated, err := hashAdminPassword("rainbow-bridge-virtual-password-placeholder")
+		if err != nil {
+			return "", err
+		}
+		authVirtualHashCached.Store(&generated)
+		return generated, nil
 	})
-	return authVirtualHashValue
+	if err != nil {
+		return ""
+	}
+	return hash
 }
 
 // resetAuthVirtualHashForTest 仅测试使用:重置懒初始化,用于复现并发首次生成。
 func resetAuthVirtualHashForTest() {
-	authVirtualHashInit = sync.Once{}
-	authVirtualHashValue = ""
+	authVirtualHashCached.Store(nil)
+	authVirtualHashFlight.Forget("argon2-virtual-hash")
 }

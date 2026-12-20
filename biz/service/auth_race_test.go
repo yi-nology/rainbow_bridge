@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/rainbow_bridge/pkg/database"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -45,7 +45,7 @@ func openAuthTestDB(t *testing.T, path string, maxConns int, logWriter *bytes.Bu
 	} else {
 		config.Logger = logger.Default.LogMode(logger.Silent)
 	}
-	conn, err := gorm.Open(sqlite.Open(path+options), config)
+	conn, err := gorm.Open(database.OpenSQLiteDialector(path+options), config)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -358,7 +358,7 @@ func runBootstrapHelper(t *testing.T) {
 	if dbPath == "" || password == "" {
 		t.Fatalf("helper requires %s and password env", dbPath)
 	}
-	conn, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(10000)"),
+	conn, err := gorm.Open(database.OpenSQLiteDialector(dbPath+"?_pragma=busy_timeout(10000)"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("helper open db: %v", err)
@@ -429,7 +429,7 @@ func runLogoutHelper(t *testing.T) {
 	if dbPath == "" || token == "" {
 		t.Fatal("logout helper requires database and token env")
 	}
-	conn, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(10000)"),
+	conn, err := gorm.Open(database.OpenSQLiteDialector(dbPath+"?_pragma=busy_timeout(10000)"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatalf("helper open db: %v", err)

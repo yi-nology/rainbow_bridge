@@ -1,34 +1,23 @@
 package middleware
 
 import (
-	"context"
-	"fmt"
-	"runtime/debug"
-
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	ekitmw "github.com/oekit/middleware"
 )
 
-// Recovery returns a middleware that recovers from panics and logs the error.
+// Recovery returns a middleware backed by oekit/middleware.RecoveryMiddleware.
+// Panics are captured with full stack traces in structured logs, while HTTP 500
+// responses never leak raw panic messages or internal stack traces to clients.
 func Recovery() app.HandlerFunc {
-	return func(ctx context.Context, c *app.RequestContext) {
-		defer func() {
-			if err := recover(); err != nil {
-				// Log the panic with stack trace
-				stack := debug.Stack()
-				hlog.CtxErrorf(ctx, "panic recovered: %v\n%s", err, string(stack))
-
-				// Return a generic error response
-				c.JSON(consts.StatusInternalServerError, map[string]any{
-					"code":  consts.StatusInternalServerError,
-					"error": "internal server error",
-					"msg":   fmt.Sprintf("%v", err),
-				})
-				c.Abort()
-			}
-		}()
-
-		c.Next(ctx)
-	}
+	return ekitmw.RecoveryMiddleware(
+		ekitmw.WithRecoveryErrorHandler(func(c *app.RequestContext, _ any, _ string) {
+			c.JSON(consts.StatusInternalServerError, map[string]any{
+				"code":       consts.StatusInternalServerError,
+				"error":      "internal server error",
+				"msg":        "internal server error",
+				"error_type": "INTERNAL_ERROR",
+			})
+		}),
+	)
 }

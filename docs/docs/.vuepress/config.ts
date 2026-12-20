@@ -109,6 +109,7 @@ export default defineUserConfig({
             '/api/transfer-export',
             '/api/release-compare',
             '/api/backup',
+            '/api/ai-audit',
           ],
         },
       ],

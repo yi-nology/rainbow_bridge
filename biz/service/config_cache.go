@@ -26,18 +26,18 @@ func (l *Logic) invalidateConfigCaches(ctx context.Context, configs []model.Conf
 		// Writers pass the identity captured inside their transaction. Never
 		// resolve a missing ID by a business key after commit: it may be a new generation.
 		if cfg.ScopeID == "" {
-			fmt.Printf("Config write committed; cache invalidation missing scope identity resource_key=%s\n", cfg.ResourceKey)
+			configLog.CtxWarn(ctx, "config write committed; cache invalidation missing scope identity", "resource_key", cfg.ResourceKey)
 		} else {
 			identities[cfg.ScopeID] = true
 			key := redis.GenerateScopedConfigKey(cfg.ScopeID, cfg.ResourceKey)
 			if err := redis.Delete(ctx, l.redisClient, key); err != nil {
-				fmt.Printf("Config write committed; cache invalidation failed key=%s: %v\n", key, err)
+				configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "key", key, "resource_key", cfg.ResourceKey, "err", err)
 			}
 		}
 		keys := []string{redis.GenerateConfigKey(cfg.EnvironmentKey, cfg.PipelineKey, cfg.ResourceKey), fmt.Sprintf("rainbow_bridge:config:key:%s", cfg.ResourceKey)}
 		for _, key := range keys {
 			if err := redis.Delete(ctx, l.redisClient, key); err != nil {
-				fmt.Printf("Config write committed; cache invalidation failed key=%s: %v\n", key, err)
+				configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "key", key, "resource_key", cfg.ResourceKey, "err", err)
 			}
 		}
 		scopes[[2]string{cfg.EnvironmentKey, cfg.PipelineKey}] = true
@@ -45,21 +45,21 @@ func (l *Logic) invalidateConfigCaches(ctx context.Context, configs []model.Conf
 	for scopeID := range identities {
 		pattern := configCacheGlobEscaper.Replace(redis.GenerateScopedConfigListPrefix(scopeID)) + ":*"
 		if err := redis.DeleteByPatternScan(ctx, l.redisClient, pattern); err != nil {
-			fmt.Printf("Config write committed; cache invalidation failed pattern=%s: %v\n", pattern, err)
+			configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "pattern", pattern, "err", err)
 		}
 		key := redis.GenerateScopedConfigMapKey(scopeID)
 		if err := redis.Delete(ctx, l.redisClient, key); err != nil {
-			fmt.Printf("Config write committed; cache invalidation failed key=%s: %v\n", key, err)
+			configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "key", key, "err", err)
 		}
 	}
 	for scope := range scopes {
 		pattern := fmt.Sprintf("rainbow_bridge:config:list:%s:%s:*", configCacheGlobEscaper.Replace(scope[0]), configCacheGlobEscaper.Replace(scope[1]))
 		if err := redis.DeleteByPatternScan(ctx, l.redisClient, pattern); err != nil {
-			fmt.Printf("Config write committed; cache invalidation failed pattern=%s: %v\n", pattern, err)
+			configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "pattern", pattern, "err", err)
 		}
 		key := redis.GenerateConfigMapKey(scope[0], scope[1])
 		if err := redis.Delete(ctx, l.redisClient, key); err != nil {
-			fmt.Printf("Config write committed; cache invalidation failed key=%s: %v\n", key, err)
+			configLog.CtxWarn(ctx, "config write committed; cache invalidation failed", "key", key, "err", err)
 		}
 	}
 }
@@ -85,13 +85,13 @@ func (l *Logic) invalidateScopeCaches(ctx context.Context, scopeID, environmentK
 		// instance is shared, so a blocking KEYS sweep here would stall every
 		// instance for the whole keyspace (see redis.DeleteByPatternScan).
 		if err := redis.DeleteByPatternScan(ctx, l.redisClient, pattern); err != nil {
-			fmt.Printf("Scope delete committed; cache invalidation failed pattern=%s: %v\n", pattern, err)
+			configLog.CtxWarn(ctx, "scope delete committed; cache invalidation failed", "pattern", pattern, "err", err)
 		}
 	}
 	if err := redis.Delete(ctx, l.redisClient, redis.GenerateScopedConfigMapKey(scopeID)); err != nil {
-		fmt.Printf("Scope delete committed; cache invalidation failed key=%s: %v\n", redis.GenerateScopedConfigMapKey(scopeID), err)
+		configLog.CtxWarn(ctx, "scope delete committed; cache invalidation failed", "key", redis.GenerateScopedConfigMapKey(scopeID), "err", err)
 	}
 	if err := redis.Delete(ctx, l.redisClient, redis.GenerateConfigMapKey(environmentKey, pipelineKey)); err != nil {
-		fmt.Printf("Scope delete committed; cache invalidation failed key=%s: %v\n", redis.GenerateConfigMapKey(environmentKey, pipelineKey), err)
+		configLog.CtxWarn(ctx, "scope delete committed; cache invalidation failed", "key", redis.GenerateConfigMapKey(environmentKey, pipelineKey), "err", err)
 	}
 }

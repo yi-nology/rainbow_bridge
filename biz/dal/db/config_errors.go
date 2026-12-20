@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	sqlite "github.com/glebarez/go-sqlite"
+	sqlite "modernc.org/sqlite"
 	mysql "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/yi-nology/rainbow_bridge/pkg/database"

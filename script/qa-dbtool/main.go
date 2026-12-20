@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	_ "github.com/glebarez/go-sqlite"
+	_ "modernc.org/sqlite"
 )
 
 const usage = `usage:

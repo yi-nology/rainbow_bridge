@@ -2,14 +2,14 @@ package version
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/httpjson"
 	version "github.com/yi-nology/rainbow_bridge/biz/model/version"
 )
 
@@ -122,32 +122,18 @@ func GetLatestRelease(ctx context.Context, c *app.RequestContext) {
 func fetchLatestGitHubRelease(ctx context.Context) (*version.GitHubReleaseInfo, error) {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", GitHubOwner, GitHubRepo)
 
-	httpCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(httpCtx, "GET", url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("User-Agent", "rainbow-bridge")
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("fetch release: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("GitHub API returned %d: %s", resp.StatusCode, string(body))
+	req := httpjson.Request{
+		Method: http.MethodGet,
+		URL:    url,
+		Header: func(h http.Header) {
+			h.Set("Accept", "application/vnd.github.v3+json")
+			h.Set("User-Agent", "rainbow-bridge")
+		},
 	}
 
 	var release GitHubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
+	if err := httpjson.DoJSON(ctx, &http.Client{Timeout: 10 * time.Second}, req, &release); err != nil {
+		return nil, errors.Wrap(err, "fetch latest GitHub release")
 	}
 
 	return &version.GitHubReleaseInfo{

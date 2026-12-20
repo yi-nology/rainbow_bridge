@@ -26,6 +26,8 @@ const navigation = [
   { to: '/migration', label: '配置迁移' },
   { to: '/import-export', label: '导入导出' },
   { to: '/releases', label: '版本发布' },
+  { to: '/ai', label: '智能审阅' },
+  { to: '/audit', label: '审计账本' },
   { to: '/backups', label: '备份恢复' },
 ]
 const version = computed(() => versionStore.versionInfo?.version || '')

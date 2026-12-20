@@ -5,13 +5,13 @@ package asset
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	"github.com/oekit/pkg/pathx"
 	"github.com/yi-nology/rainbow_bridge/biz/handler"
 	asset "github.com/yi-nology/rainbow_bridge/biz/model/asset"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
@@ -242,8 +242,6 @@ func GetFile(ctx context.Context, c *app.RequestContext) {
 			}
 		}
 	}
-	fmt.Printf("[DEBUG] GetFile: fileID=%s\n", fileID)
-
 	// 处理带有文件名的路径，例如 /api/v1/asset/file/{file_id}/{file_name}
 	if strings.Contains(fileID, "/") {
 		parts := strings.Split(fileID, "/")
@@ -252,7 +250,7 @@ func GetFile(ctx context.Context, c *app.RequestContext) {
 		}
 	}
 
-	assetItem, path, err := svc.GetAssetFile(handler.EnrichContext(ctx, c), fileID)
+	assetItem, reader, err := svc.OpenAssetFile(handler.EnrichContext(ctx, c), fileID)
 	if err != nil {
 		if handler.WriteAssetError(c, err) {
 			return
@@ -268,8 +266,9 @@ func GetFile(ctx context.Context, c *app.RequestContext) {
 		c.JSON(500, map[string]any{"code": 500, "error": "asset read failed"})
 		return
 	}
+	defer func() { _ = reader.Close() }()
 
-	content, err := os.ReadFile(path)
+	content, err := io.ReadAll(io.LimitReader(reader, 64<<20))
 	if err != nil {
 		if os.IsNotExist(err) {
 			c.JSON(404, map[string]any{"code": 404, "error": "asset file not found"})
@@ -285,7 +284,7 @@ func GetFile(ctx context.Context, c *app.RequestContext) {
 	}
 	c.Response.Header.Set("Content-Type", contentType)
 	if assetItem.FileName != "" {
-		c.Response.Header.Set("Content-Disposition", fmt.Sprintf("inline; filename=\"%s\"", assetItem.FileName))
+		c.Response.Header.Set("Content-Disposition", pathx.ContentDisposition("inline", assetItem.FileName))
 	}
 	c.Data(consts.StatusOK, contentType, content)
 }

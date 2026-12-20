@@ -14,6 +14,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/controlplane"
 	"github.com/yi-nology/goagent-kernel/sideeffect"
+	"github.com/yi-nology/goagent-kernel/taskboard"
 	"github.com/yi-nology/goagent-runtime/chat"
 	"github.com/yi-nology/goagent-runtime/control"
 	"github.com/yi-nology/goagent-runtime/pipeline"
@@ -583,6 +584,100 @@ func (e *Engine) ApproveWorkflow(ctx context.Context, actor, runID, token string
 	}
 	formatted := e.syncAndFormatResult(ctx, &meta, res)
 	observability.Default().RecordWorkflowRun(meta.WorkflowType, formatted.Status, e.clock.Now().UTC().Sub(startedAt).Seconds())
+	return formatted, nil
+}
+
+// RerunWorkflowRequest triggers recovery or selective node re-execution for an existing workflow run.
+type RerunWorkflowRequest struct {
+	NodeIDs []string `json:"node_ids,omitempty"`
+}
+
+// RerunWorkflow acquires cross-replica exclusivity via workflow.RunGate before invoking
+// WorkflowApp.Rerun (which otherwise bypasses the facade ownership wrapper).
+func (e *Engine) RerunWorkflow(ctx context.Context, actor, runID string, req RerunWorkflowRequest) (*WorkflowRunResponse, error) {
+	startedAt := e.clock.Now().UTC()
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return nil, errors.NewBadRequestError("run_id is required")
+	}
+	actor = strings.TrimSpace(actor)
+	if actor == "" {
+		actor = "admin"
+	}
+
+	var meta WorkflowRunMeta
+	if e.db != nil {
+		if err := e.db.WithContext(ctx).Where("run_id = ?", runID).First(&meta).Error; err != nil {
+			return nil, errors.NewNotFoundError("workflow run not found")
+		}
+	} else {
+		if _, err := e.checkpoints.Load(ctx, runID); err != nil {
+			return nil, errors.NewNotFoundError("workflow run not found")
+		}
+		meta.RunID = runID
+		meta.WorkflowType = "release_review"
+	}
+
+	// Serialize reruns across replicas using the same taskboard ownership gate as WorkflowApp.Run.
+	var gate workflow.RunGate
+	if e.board != nil {
+		var gateErr error
+		gate, gateErr = workflow.BoardRunGate(e.board, taskboard.AgentID(e.replicaID))
+		if gateErr != nil {
+			return nil, errors.Wrap(gateErr, "init workflow rerun gate", "run_id", runID)
+		}
+	} else {
+		var gateErr error
+		gate, gateErr = workflow.MemoryRunGate(taskboard.AgentID(e.replicaID))
+		if gateErr != nil {
+			return nil, errors.Wrap(gateErr, "init local workflow rerun gate", "run_id", runID)
+		}
+	}
+	lease, err := gate.Acquire(ctx, runID, runtime.DefaultOwnershipTTL)
+	if err != nil {
+		return nil, errors.Wrap(err, "rerun workflow ownership conflict", "run_id", runID)
+	}
+	defer func() {
+		_ = lease.Release(context.WithoutCancel(ctx))
+	}()
+
+	meta.Actor = actor
+	meta.ReplicaID = e.replicaID
+	meta.Status = contract.StatusRunning
+	e.upsertRunMeta(ctx, &meta)
+
+	nodeIDs := make([]string, 0, len(req.NodeIDs))
+	for _, id := range req.NodeIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			nodeIDs = append(nodeIDs, trimmed)
+		}
+	}
+
+	e.recordAudit(ctx, audit.EntryInput{
+		Actor:        actor,
+		Action:       "ai.workflow.rerun",
+		ResourceType: "workflow",
+		ResourceID:   runID,
+		Scope:        meta.Scope,
+		Summary:      fmt.Sprintf("重跑工作流 %s", runID),
+		Detail:       map[string]any{"node_ids": nodeIDs},
+	})
+
+	app := e.workflowAppFor(meta.WorkflowType)
+	res, err := app.Rerun(ctx, runID, nodeIDs...)
+	elapsedSec := e.clock.Now().UTC().Sub(startedAt).Seconds()
+	if err != nil {
+		if !errors.Is(err, workflow.ErrRunTaken) {
+			meta.Status = contract.StatusFailed
+			meta.Summary = logredact.Redact(err.Error())
+			e.upsertRunMeta(ctx, &meta)
+			observability.Default().RecordWorkflowRun(meta.WorkflowType, contract.StatusFailed, elapsedSec)
+		}
+		return nil, errors.Wrap(err, "rerun workflow", "run_id", runID)
+	}
+	observability.Default().WorkflowRerunsTotal.Inc()
+	formatted := e.syncAndFormatResult(ctx, &meta, res)
+	observability.Default().RecordWorkflowRun(meta.WorkflowType, formatted.Status, elapsedSec)
 	return formatted, nil
 }
 

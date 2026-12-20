@@ -44,6 +44,7 @@ func Register(r *server.Hertz) {
 	r.GET("/api/v1/ai/workflows", ListWorkflowsHandler)
 	r.GET("/api/v1/ai/workflows/:run_id", GetWorkflowHandler)
 	r.POST("/api/v1/ai/workflows/:run_id/approve", ApproveWorkflowHandler)
+	r.POST("/api/v1/ai/workflows/:run_id/rerun", RerunWorkflowHandler)
 	r.POST("/api/v1/ai/workflows/:run_id/cancel", CancelWorkflowHandler)
 	r.POST("/api/v1/ai/sessions", RunAgentSessionHandler)
 	r.GET("/api/v1/ai/sessions/:session_id", GetAgentSessionHandler)
@@ -241,6 +242,24 @@ func ApproveWorkflowHandler(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	res, err := eng.ApproveWorkflow(handler.EnrichContext(ctx, c), actorFromCtx(ctx), runID, req.Token, req.Approved, req.Note)
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	writeOK(c, consts.StatusOK, res)
+}
+
+// POST /api/v1/ai/workflows/:run_id/rerun
+func RerunWorkflowHandler(ctx context.Context, c *app.RequestContext) {
+	eng, err := requireEngine()
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	runID := strings.TrimSpace(c.Param("run_id"))
+	var req ai.RerunWorkflowRequest
+	_ = handler.DecodeJSONStrict(c, &req, 64<<10)
+	res, err := eng.RerunWorkflow(handler.EnrichContext(ctx, c), actorFromCtx(ctx), runID, req)
 	if err != nil {
 		writeErr(c, err)
 		return

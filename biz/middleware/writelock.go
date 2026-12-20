@@ -3,20 +3,33 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/oekit/logx"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	"github.com/yi-nology/rainbow_bridge/pkg/lock"
 )
 
+const writeLockRetryAfterHeader = "2"
+
 var (
-	globalWriteLock *lock.DistributedLock
+	globalWriteLock writeLockAcquirer
 	writeLockLog    = logx.Delegating("middleware/writelock")
 )
+
+type writeLockAcquirer interface {
+	Acquire(ctx context.Context) (string, error)
+	SafeRelease(ctx context.Context, lockID string) error
+}
 
 // InitWriteLock sets the global distributed write lock instance.
 // When set, all write endpoints will serialize through this lock.
 func InitWriteLock(l *lock.DistributedLock) {
+	if l == nil {
+		globalWriteLock = nil
+		return
+	}
 	globalWriteLock = l
 }
 
@@ -27,14 +40,29 @@ func WriteLockMw() []app.HandlerFunc {
 	if globalWriteLock == nil {
 		return nil
 	}
-	return []app.HandlerFunc{writeLockHandler()}
+	return []app.HandlerFunc{writeLockHandlerFor(globalWriteLock)}
 }
 
-func writeLockHandler() app.HandlerFunc {
+func writeLockHandlerFor(lk writeLockAcquirer) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
-		lockID, err := globalWriteLock.Acquire(ctx)
+		if lk == nil {
+			c.Next(ctx)
+			return
+		}
+		start := time.Now()
+		lockID, err := lk.Acquire(ctx)
+		elapsed := time.Since(start).Seconds()
+		metrics := observability.Default()
+		if metrics != nil {
+			metrics.WriteLockDuration.Observe(elapsed)
+		}
 		if err != nil {
+			if metrics != nil {
+				metrics.WriteLockTimeouts.Inc()
+			}
 			writeLockLog.CtxWarn(ctx, "failed to acquire distributed write lock", logx.ErrKey, err)
+			c.Header("Cache-Control", "no-store")
+			c.Header("Retry-After", writeLockRetryAfterHeader)
 			c.JSON(http.StatusServiceUnavailable, map[string]interface{}{
 				"code":       http.StatusServiceUnavailable,
 				"msg":        "service busy, please retry later",
@@ -45,7 +73,10 @@ func writeLockHandler() app.HandlerFunc {
 		}
 		defer func() {
 			// Use ReleaseUncancelable so client disconnects never strand the Redis lock.
-			if releaseErr := globalWriteLock.SafeRelease(ctx, lockID); releaseErr != nil {
+			if releaseErr := lk.SafeRelease(ctx, lockID); releaseErr != nil {
+				if m := observability.Default(); m != nil {
+					m.WriteLockReleaseErrors.Inc()
+				}
 				writeLockLog.CtxError(ctx, "failed to release distributed write lock", logx.ErrKey, releaseErr)
 			}
 		}()

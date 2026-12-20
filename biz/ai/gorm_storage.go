@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
@@ -42,6 +43,42 @@ func (s *GormEventStore) Insert(ctx context.Context, ev eventbus.Event) (uint64,
 		return 0, errors.Wrap(err, "persist eventbus event")
 	}
 	return row.ID, nil
+}
+
+// PruneOlderThan deletes persisted ai_workflow_event rows older than retention age
+// in bounded batches so high-frequency SSE workflows cannot grow the table unboundedly.
+func (s *GormEventStore) PruneOlderThan(ctx context.Context, olderThan time.Duration) (int64, error) {
+	if s == nil || s.db == nil || olderThan <= 0 {
+		return 0, nil
+	}
+	cutoff := time.Now().UTC().Add(-olderThan)
+	var total int64
+	const (
+		batchSize  = 500
+		maxBatches = 20
+	)
+	for i := 0; i < maxBatches; i++ {
+		var ids []uint64
+		if err := s.db.WithContext(ctx).Model(&WorkflowEventRow{}).
+			Where("created_at < ?", cutoff).
+			Order("id ASC").
+			Limit(batchSize).
+			Pluck("id", &ids).Error; err != nil {
+			return total, errors.Wrap(err, "select expired ai_workflow_event rows")
+		}
+		if len(ids) == 0 {
+			break
+		}
+		res := s.db.WithContext(ctx).Where("id IN ?", ids).Delete(&WorkflowEventRow{})
+		if res.Error != nil {
+			return total, errors.Wrap(res.Error, "delete expired ai_workflow_event rows")
+		}
+		total += res.RowsAffected
+		if len(ids) < batchSize {
+			break
+		}
+	}
+	return total, nil
 }
 
 // GormStorageProvider implements goagent-runtime/storage.Provider and storage.JointCommitter

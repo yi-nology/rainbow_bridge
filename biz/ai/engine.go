@@ -522,6 +522,11 @@ func (e *Engine) runMaintenanceTick(_ context.Context) {
 			aiLog.Warn("prune completed sideeffect records failed", logx.ErrKey, err)
 		}
 	}
+	if e.db != nil {
+		if _, err := NewGormEventStore(e.db).PruneOlderThan(tickCtx, 30*24*time.Hour); err != nil {
+			aiLog.Warn("prune old ai_workflow_event rows failed", logx.ErrKey, err)
+		}
+	}
 }
 
 func (e *Engine) getOrCreateSession(ctx context.Context, sessionID string) (*runtime.Session, error) {

@@ -55,6 +55,13 @@ type VerifyReport struct {
 	VerifiedAt     time.Time `json:"verified_at"`
 }
 
+// DistributedLocker serializes hash-chain appends across Rainbow Bridge replicas
+// (implemented natively by *pkg/lock.DistributedLock backed by oekit/redisx/distlock).
+type DistributedLocker interface {
+	Acquire(ctx context.Context) (string, error)
+	SafeRelease(ctx context.Context, lockID string) error
+}
+
 // Ledger appends and verifies tamper-evident audit entries backed by oekit/pkg/auditchain
 // and mirrors every event to oagentkit/obs/audit.
 type Ledger struct {
@@ -62,6 +69,7 @@ type Ledger struct {
 	chain  *auditchain.Chain[model.AuditChainEntry]
 	logger *obsaudit.Logger
 	clock  timex.Clock
+	locker DistributedLocker
 	mu     sync.Mutex
 }
 
@@ -77,6 +85,17 @@ func NewLedger(db *gorm.DB) (*Ledger, error) {
 		logger: obsaudit.New(logging.Audit(), "rainbow-bridge"),
 		clock:  timex.SystemClock{},
 	}, nil
+}
+
+// SetLocker configures a cross-replica distributed lock (e.g. Redis distlock) used to
+// serialize hash-chain sequence allocation across replicas.
+func (l *Ledger) SetLocker(locker DistributedLocker) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.locker = locker
 }
 
 func canonicalAuditRow(row model.AuditChainEntry) []string {
@@ -97,6 +116,11 @@ func canonicalAuditRow(row model.AuditChainEntry) []string {
 }
 
 // Record appends one credential-redacted entry to the hash chain and emits an audit log record.
+const (
+	auditChainMaxRetry = 10
+	auditPgAdvisoryKey = int64(872164901)
+)
+
 func (l *Ledger) Record(ctx context.Context, input EntryInput) (*model.AuditChainEntry, error) {
 	if l == nil || l.db == nil {
 		return nil, nil
@@ -117,12 +141,38 @@ func (l *Ledger) Record(ctx context.Context, input EntryInput) (*model.AuditChai
 	detailJSON := encodeRedactedDetail(input.Detail)
 
 	l.mu.Lock()
+	locker := l.locker
+	l.mu.Unlock()
+
+	if locker != nil {
+		ownerID, lockErr := locker.Acquire(ctx)
+		if lockErr != nil {
+			observability.Default().AuditLockRetries.Inc()
+			return nil, errors.Wrap(lockErr, "acquire distributed audit chain lock", "action", action)
+		}
+		defer func() {
+			if relErr := locker.SafeRelease(context.WithoutCancel(ctx), ownerID); relErr != nil {
+				logx.Delegating("audit").Warn("failed to release distributed audit chain lock", logx.ErrKey, relErr)
+			}
+		}()
+	}
+
+	// Also serialize same-process callers without holding l.mu across network lock waits.
+	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	var created *model.AuditChainEntry
 	var txErr error
-	for attempt := 0; attempt < 5; attempt++ {
+	for attempt := 0; attempt < auditChainMaxRetry; attempt++ {
 		txErr = l.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if tx.Dialector != nil {
+				dialect := strings.ToLower(tx.Dialector.Name())
+				if dialect == "postgres" || dialect == "postgresql" {
+					if lockErr := tx.Exec("SELECT pg_advisory_xact_lock(?)", auditPgAdvisoryKey).Error; lockErr != nil {
+						return lockErr
+					}
+				}
+			}
 			var head model.AuditChainEntry
 			nextSeq := int64(1)
 			prevHash := auditchain.GenesisHash
@@ -156,10 +206,17 @@ func (l *Ledger) Record(ctx context.Context, input EntryInput) (*model.AuditChai
 			created = &row
 			return nil
 		})
-		if txErr == nil || !strings.Contains(txErr.Error(), "SQLITE_BUSY") {
+		if txErr == nil || !isRetryableAuditConflict(txErr) {
 			break
 		}
-		time.Sleep(time.Duration(attempt+1) * 15 * time.Millisecond)
+		observability.Default().AuditLockRetries.Inc()
+		jitter := time.Duration((attempt*13+7)%17) * time.Millisecond
+		wait := time.Duration(attempt+1)*15*time.Millisecond + jitter
+		select {
+		case <-ctx.Done():
+			return nil, errors.Wrap(ctx.Err(), "append audit chain entry canceled during retry", "action", action)
+		case <-time.After(wait):
+		}
 	}
 	if txErr != nil {
 		return nil, errors.Wrap(txErr, "append audit chain entry", "action", action)
@@ -295,4 +352,21 @@ func encodeRedactedDetail(detail any) string {
 		}
 		return string(logredact.RedactJSON(raw))
 	}
+}
+
+func isRetryableAuditConflict(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "sqlite_busy") ||
+		strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "unique constraint failed") ||
+		strings.Contains(msg, "duplicate key") ||
+		strings.Contains(msg, "duplicate entry") ||
+		strings.Contains(msg, "23505") ||
+		strings.Contains(msg, "deadlock detected") ||
+		strings.Contains(msg, "1213") ||
+		strings.Contains(msg, "could not serialize access") ||
+		strings.Contains(msg, "40001")
 }

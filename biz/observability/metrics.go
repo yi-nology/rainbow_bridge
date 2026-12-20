@@ -19,10 +19,13 @@ type DomainMetrics struct {
 	LLMBreakerState        *prometheus.GaugeVec
 	AuditEntriesTotal      prometheus.Counter
 	AuditVerifyValid       prometheus.Gauge
+	AuditLockRetries       prometheus.Counter
 	SSEEventsPublished     *prometheus.CounterVec
+	SSEReconnectsTotal     prometheus.Counter
 	CacheTwoLevelHits      *prometheus.CounterVec
 	CacheTwoLevelMisses    prometheus.Counter
 	CacheTwoLevelEvictions prometheus.Counter
+	MinioBreakerRejects    prometheus.Counter
 }
 
 // NewDomainMetrics constructs and registers all domain metrics onto reg.
@@ -88,12 +91,24 @@ func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
 			Name:      "verify_valid",
 			Help:      "Result of the latest cryptographic audit chain verification (1=valid, 0=tampered).",
 		}),
+		AuditLockRetries: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "audit",
+			Name:      "lock_retries_total",
+			Help:      "Total multi-replica audit chain append lock or conflict retries.",
+		}),
 		SSEEventsPublished: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "rainbow_bridge",
 			Subsystem: "sse",
 			Name:      "events_published_total",
 			Help:      "Total SSE events published locally or received from peer replicas.",
 		}, []string{"source"}),
+		SSEReconnectsTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "sse",
+			Name:      "reconnects_total",
+			Help:      "Total cross-replica SSE event bus reconnection attempts after transient broker disconnect.",
+		}),
 		CacheTwoLevelHits: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "rainbow_bridge",
 			Subsystem: "cache",
@@ -112,6 +127,12 @@ func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
 			Name:      "twolevel_evictions_total",
 			Help:      "Total local L1 cache evictions triggered by writes or cross-replica Pub/Sub broadcasts.",
 		}),
+		MinioBreakerRejects: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "storage",
+			Name:      "minio_breaker_rejections_total",
+			Help:      "Total MinIO storage calls short-circuited by the MinIO circuit breaker.",
+		}),
 	}
 
 	reg.MustRegister(
@@ -124,10 +145,13 @@ func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
 		m.LLMBreakerState,
 		m.AuditEntriesTotal,
 		m.AuditVerifyValid,
+		m.AuditLockRetries,
 		m.SSEEventsPublished,
+		m.SSEReconnectsTotal,
 		m.CacheTwoLevelHits,
 		m.CacheTwoLevelMisses,
 		m.CacheTwoLevelEvictions,
+		m.MinioBreakerRejects,
 	)
 	m.SetLLMBreakerState("closed")
 	m.AuditVerifyValid.Set(1)
@@ -161,6 +185,11 @@ var (
 	defaultDomainMetricsOnce sync.Once
 	defaultDomainMetrics     *DomainMetrics
 )
+
+// DomainGatherer returns the Prometheus Gatherer holding all DomainMetrics collectors.
+func DomainGatherer() prometheus.Gatherer {
+	return prometheus.DefaultGatherer
+}
 
 // Default returns the process-wide singleton DomainMetrics registered on
 // prometheus.DefaultRegisterer (automatically included in /metrics).

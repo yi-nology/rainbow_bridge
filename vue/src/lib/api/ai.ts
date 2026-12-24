@@ -169,6 +169,7 @@ export interface PlatformHealthResponse {
 export interface AuditListResponse {
   items: AuditChainEntry[]
   total: number
+  next_after_seq?: number
 }
 
 export const aiApi = {

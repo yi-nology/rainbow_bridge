@@ -49,9 +49,9 @@ GET /metrics
 - `rainbow_bridge_audit_entries_total` / `rainbow_bridge_audit_verify_valid` / `rainbow_bridge_audit_lock_retries_total`（防篡改审计链写入计数、最近校验结果与分布式锁争抢重试计数）
 - `rainbow_bridge_sse_events_published_total` / `rainbow_bridge_sse_reconnects_total`（按 `local`/`remote` 维度的 SSE 扇出计数与 Redis 自动重连计数）
 - `rainbow_bridge_cache_twolevel_hits_total` / `rainbow_bridge_cache_twolevel_misses_total` / `rainbow_bridge_cache_twolevel_evictions_total`（两级缓存 L1/L2 命中、未命中与驱逐计数）
-- `rainbow_bridge_runtime_http_304_not_modified_total` / `rainbow_bridge_runtime_snapshot_cache_hits_total`（运行时配置 `If-None-Match` 304 命中与不可变快照热点缓存命中计数）
+- `rainbow_bridge_runtime_http_304_not_modified_total` / `rainbow_bridge_runtime_snapshot_cache_hits_total` / `rainbow_bridge_runtime_zip_export_304_not_modified_total` / `rainbow_bridge_runtime_zip_export_cache_hits_total`（运行时配置与静态包 ZIP 导出的 `If-None-Match` 304 命中与热点缓存命中计数）
 - `rainbow_bridge_writelock_acquire_duration_seconds` / `rainbow_bridge_writelock_timeouts_total` / `rainbow_bridge_writelock_release_errors_total`（分布式写锁获取耗时直方图、超时计数与释放异常计数）
-- `rainbow_bridge_minio_breaker_rejects_total` / `rainbow_bridge_auth_lockouts_total`（MinIO 熔断拒绝计数与管理员登录防暴破锁定触发计数）
+- `rainbow_bridge_storage_minio_breaker_rejections_total` / `rainbow_bridge_auth_lockouts_total`（MinIO 熔断拒绝计数与管理员登录防暴破锁定触发计数）
 
 ---
 
@@ -280,10 +280,10 @@ Last-Event-ID: <可选上次收到的事件 ID>
 ### 查询审计事件列表
 
 ```http
-GET /api/v1/audit/list?resource_type=config&action=config.create&actor=admin&scope=prod/web&limit=50&offset=0
+GET /api/v1/audit/list?resource_type=config&action=config.create&actor=admin&scope=prod/web&after_seq=0&limit=50&offset=0
 ```
 
-按 `seq DESC` 返回脱敏后的审计记录及总数，每条记录包含 `seq`、`actor`、`action`、`resource_type`、`resource_id`、`scope`、`summary`、`detail_json`、`prev_hash` 与 `entry_hash`。
+默认按 `seq DESC` 返回脱敏后的审计记录及总数，每条记录包含 `seq`、`actor`、`action`、`resource_type`、`resource_id`、`scope`、`summary`、`detail_json`、`prev_hash` 与 `entry_hash`。当传入 `after_seq > 0` 时切换为按 `seq ASC` 的增量游标分页（返回 `next_after_seq` 供下游 SIEM/脚本续拉）。
 
 ### 校验哈希链完整性
 
@@ -291,7 +291,7 @@ GET /api/v1/audit/list?resource_type=config&action=config.create&actor=admin&sco
 GET /api/v1/audit/verify
 ```
 
-基于 `oekit/pkg/auditchain` 从创世哈希起逐条核验 SHA-256 链：
+基于 `oekit/pkg/auditchain` 以 1000 行分批流式扫描（O(1) 内存占用）从创世哈希起逐条核验 SHA-256 链；`/api/v1/audit/health` 采用按链头 `MAX(seq)` 感知的 10 秒缓存校验，追加新审计记录时自动失效重算。
 
 ```json
 {

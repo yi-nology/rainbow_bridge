@@ -50,6 +50,7 @@ const submitting = ref(false)
 const approving = ref(false)
 const rerunning = ref(false)
 const sseConnected = ref(false)
+const sseReconnects = ref(0)
 
 const engineStatus = ref<AiEngineStatus | null>(null)
 const envStore = useEnvironmentStore()
@@ -87,6 +88,10 @@ const agentPrompt = ref('检查 default/default 配置风险')
 const agentHistory = ref<Array<{ role: 'user' | 'assistant'; text: string; meta?: AgentSessionResponse }>>([])
 
 let eventSource: EventSource | null = null
+let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
+let sseLastEventId = ''
+let sseBackoffMs = 1000
+let sseClosedByUnmount = false
 let runPollTimer: ReturnType<typeof setInterval> | null = null
 let runPollDeadline = 0
 const runPolling = ref(false)
@@ -441,17 +446,47 @@ async function refreshRunsAndSelect(runId: string) {
   await selectRun(runId)
 }
 
+function clearSSEReconnectTimer() {
+  if (sseReconnectTimer !== null) {
+    clearTimeout(sseReconnectTimer)
+    sseReconnectTimer = null
+  }
+}
+
 function connectSSE() {
+  clearSSEReconnectTimer()
+  eventSource?.close()
+  eventSource = null
   try {
     const url = apiURL('/api/v1/ai/events')
+    if (sseLastEventId) {
+      url.searchParams.set('last_event_id', sseLastEventId)
+    }
     eventSource = new EventSource(url.toString(), { withCredentials: true })
     eventSource.onopen = () => {
       sseConnected.value = true
+      sseBackoffMs = 1000
     }
     eventSource.onerror = () => {
       sseConnected.value = false
+      eventSource?.close()
+      eventSource = null
+      if (!sseClosedByUnmount) {
+        clearSSEReconnectTimer()
+        const delay = sseBackoffMs
+        sseBackoffMs = Math.min(sseBackoffMs * 2, 10_000)
+        sseReconnects.value += 1
+        sseReconnectTimer = setTimeout(() => {
+          if (!sseClosedByUnmount) {
+            connectSSE()
+          }
+        }, delay)
+      }
     }
     eventSource.onmessage = ev => {
+      if (ev.lastEventId) {
+        sseLastEventId = ev.lastEventId
+      }
       try {
         const parsed = JSON.parse(ev.data) as { run_id?: string; type?: string; at?: string }
         liveEvents.value = [
@@ -481,12 +516,15 @@ function connectSSE() {
 }
 
 onMounted(() => {
+  sseClosedByUnmount = false
   void loadWorkspace()
   connectSSE()
 })
 
 onBeforeUnmount(() => {
+  sseClosedByUnmount = true
   stopRunPolling()
+  clearSSEReconnectTimer()
   eventSource?.close()
   eventSource = null
 })
@@ -503,7 +541,8 @@ onBeforeUnmount(() => {
         <div class="flex items-center gap-2">
           <span class="spectrum-state-pill" :class="sseConnected ? 'is-active' : 'is-idle'">
             <Wifi :size="14" class="mr-1 inline" />
-            {{ sseConnected ? '事件流已连接' : '事件流离线' }}
+            {{ sseConnected ? '事件流已连接' : '事件流重连中' }}
+            <template v-if="sseReconnects > 0">（重连 {{ sseReconnects }} 次）</template>
           </span>
           <Button variant="outline" size="sm" :loading="loading" @click="loadWorkspace">
             <RefreshCw :size="14" class="mr-1.5" />刷新

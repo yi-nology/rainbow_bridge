@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import {
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Fingerprint,
   RefreshCw,
@@ -33,8 +35,15 @@ const verifyReport = ref<AuditVerifyReport | null>(null)
 const platformHealth = ref<PlatformHealthResponse | null>(null)
 const expandedId = ref<string>('')
 
+const pageSize = 25
+const currentPage = ref(1)
 const filterResourceType = ref('all')
+const filterAction = ref('')
 const filterActor = ref('')
+
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const canPrevPage = computed(() => currentPage.value > 1)
+const canNextPage = computed(() => currentPage.value < totalPages.value)
 
 function formatTime(ts?: string) {
   if (!ts) return '—'
@@ -47,20 +56,42 @@ function toggleExpand(id: string) {
   expandedId.value = expandedId.value === id ? '' : id
 }
 
+function applyFilters() {
+  currentPage.value = 1
+  void loadAudit()
+}
+
+function goPrevPage() {
+  if (!canPrevPage.value) return
+  currentPage.value -= 1
+  void loadAudit()
+}
+
+function goNextPage() {
+  if (!canNextPage.value) return
+  currentPage.value += 1
+  void loadAudit()
+}
+
 async function loadAudit() {
   loading.value = true
   try {
     const [list, report, health] = await Promise.all([
       aiApi.auditList({
         resource_type: filterResourceType.value === 'all' ? undefined : filterResourceType.value,
+        action: filterAction.value.trim() || undefined,
         actor: filterActor.value.trim() || undefined,
-        limit: 50,
+        limit: pageSize,
+        offset: (currentPage.value - 1) * pageSize,
       }),
       aiApi.auditVerify(),
       aiApi.auditHealth(),
     ])
     entries.value = list.items || []
     total.value = list.total || 0
+    if (currentPage.value > totalPages.value) {
+      currentPage.value = totalPages.value
+    }
     verifyReport.value = report
     platformHealth.value = health
   } catch (err) {
@@ -180,7 +211,7 @@ onMounted(() => {
           <div class="flex flex-wrap items-end gap-3">
             <div class="space-y-1">
               <Label for="audit-res" class="text-xs">资源类型</Label>
-              <Select v-model="filterResourceType" @update:model-value="loadAudit">
+              <Select v-model="filterResourceType" @update:model-value="applyFilters">
                 <SelectTrigger id="audit-res" class="w-36"><SelectValue /></SelectTrigger>
                 <SelectContent class="workspace-select">
                   <SelectItem value="all">全部类型</SelectItem>
@@ -192,13 +223,23 @@ onMounted(() => {
               </Select>
             </div>
             <div class="space-y-1">
+              <Label for="audit-action" class="text-xs">动作</Label>
+              <Input
+                id="audit-action"
+                v-model="filterAction"
+                placeholder="如 release.activate"
+                class="w-40"
+                @keyup.enter="applyFilters"
+              />
+            </div>
+            <div class="space-y-1">
               <Label for="audit-actor" class="text-xs">操作人</Label>
               <Input
                 id="audit-actor"
                 v-model="filterActor"
                 placeholder="按操作人筛选"
                 class="w-36"
-                @keyup.enter="loadAudit"
+                @keyup.enter="applyFilters"
               />
             </div>
           </div>
@@ -272,6 +313,17 @@ onMounted(() => {
                 </template>
               </tbody>
             </table>
+            <div class="flex items-center justify-between border-t border-border/60 pt-3 text-xs text-muted-foreground">
+              <span>第 {{ currentPage }} / {{ totalPages }} 页 · 共 {{ total }} 条</span>
+              <div class="flex items-center gap-2">
+                <Button variant="outline" size="sm" :disabled="!canPrevPage || loading" @click="goPrevPage">
+                  <ChevronLeft :size="14" class="mr-1" />上一页
+                </Button>
+                <Button variant="outline" size="sm" :disabled="!canNextPage || loading" @click="goNextPage">
+                  下一页<ChevronRight :size="14" class="ml-1" />
+                </Button>
+              </div>
+            </div>
           </div>
         </div>
       </section>

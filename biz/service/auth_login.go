@@ -34,10 +34,14 @@ type AuthSessionView struct {
 
 // AuthLoginResult 是登录成功结果:凭证只交给 Cookie,CSRF 交给前端内存。
 type AuthLoginResult struct {
-	Token     string
-	User      AuthUserView
-	Session   AuthSessionView
-	CSRFToken string
+	Token              string
+	User               AuthUserView
+	Session            AuthSessionView
+	CSRFToken          string
+	RateLimitLimit     int
+	RateLimitRemaining int
+	RateLimitReset     int
+	HasRateLimit       bool
 }
 
 // AuthMeResult 与登录成功的数据结构一致(不含凭证)。
@@ -97,14 +101,34 @@ func (s *Service) Login(ctx context.Context, input AuthLoginInput) (*AuthLoginRe
 	if !input.HasOrigin || !s.OriginAllowed(input.Origin) {
 		return nil, authOriginDeniedError()
 	}
-	if allowed, retryAfter := s.loginLimiter().allow(input.ClientIP); !allowed {
-		return nil, authRateLimitedError(retryAfter)
+	allowed, retryAfter, rlRemain, rlReset := s.loginLimiter().allowWithStatus(input.ClientIP)
+	if !allowed {
+		err := authRateLimitedError(retryAfter)
+		err.RateLimitLimit = authLoginMaxAttempts
+		err.RateLimitRemaining = 0
+		err.RateLimitReset = retryAfter
+		err.HasRateLimit = true
+		return nil, err
+	}
+	attachAuthRateLimit := func(err error) error {
+		if authErr, ok := AsAuthError(err); ok && authErr != nil && !authErr.HasRateLimit {
+			authErr.RateLimitLimit = authLoginMaxAttempts
+			authErr.RateLimitRemaining = rlRemain
+			authErr.RateLimitReset = rlReset
+			authErr.HasRateLimit = true
+		}
+		return err
 	}
 	if locked, remain := s.checkAuthLockout(ctx, input.ClientIP); locked {
-		return nil, authRateLimitedError(remain)
+		err := authRateLimitedError(remain)
+		err.RateLimitLimit = authLockoutThreshold
+		err.RateLimitRemaining = 0
+		err.RateLimitReset = remain
+		err.HasRateLimit = true
+		return nil, err
 	}
 	if !s.passwordLimiter().tryAcquire() {
-		return nil, authBusyError()
+		return nil, attachAuthRateLimit(authBusyError())
 	}
 	defer s.passwordLimiter().release()
 
@@ -112,27 +136,37 @@ func (s *Service) Login(ctx context.Context, input AuthLoginInput) (*AuthLoginRe
 	if err != nil {
 		if !errors.Is(err, db.ErrAuthUserNotFound) {
 			if authDBUnavailable(err) {
-				return nil, authUnavailableError(err)
+				return nil, attachAuthRateLimit(authUnavailableError(err))
 			}
-			return nil, authInternalError(err)
+			return nil, attachAuthRateLimit(authInternalError(err))
 		}
 		// 未知账号也执行固定虚拟校验,避免明显的快速返回差异
 		_, _ = verifyAdminPassword(authVirtualHashOnce(), password)
 		if locked, remain := s.recordAuthFailure(ctx, input.ClientIP); locked {
-			return nil, authRateLimitedError(remain)
+			err := authRateLimitedError(remain)
+			err.RateLimitLimit = authLockoutThreshold
+			err.RateLimitRemaining = 0
+			err.RateLimitReset = remain
+			err.HasRateLimit = true
+			return nil, err
 		}
-		return nil, authInvalidCredentialsError()
+		return nil, attachAuthRateLimit(authInvalidCredentialsError())
 	}
 	ok, verifyErr := verifyAdminPassword(user.PasswordHash, password)
 	if verifyErr != nil {
-		return nil, authInternalError(verifyErr)
+		return nil, attachAuthRateLimit(authInternalError(verifyErr))
 	}
 	if !ok || user.Disabled || user.Role != model.AuthRoleAdmin {
 		// 账号不存在、密码错误、停用账号统一返回同一结果
 		if locked, remain := s.recordAuthFailure(ctx, input.ClientIP); locked {
-			return nil, authRateLimitedError(remain)
+			err := authRateLimitedError(remain)
+			err.RateLimitLimit = authLockoutThreshold
+			err.RateLimitRemaining = 0
+			err.RateLimitReset = remain
+			err.HasRateLimit = true
+			return nil, err
 		}
-		return nil, authInvalidCredentialsError()
+		return nil, attachAuthRateLimit(authInvalidCredentialsError())
 	}
 	s.resetAuthLockout(ctx, input.ClientIP)
 
@@ -184,10 +218,14 @@ func (s *Service) Login(ctx context.Context, input AuthLoginInput) (*AuthLoginRe
 		return nil, authInternalError(err)
 	}
 	return &AuthLoginResult{
-		Token:     token,
-		User:      authUserViewFromRow(authUserRowFrom(user)),
-		Session:   AuthSessionView{ExpiresAt: session.ExpiresAt, IdleExpiresAt: session.IdleExpiresAt},
-		CSRFToken: csrf,
+		Token:              token,
+		User:               authUserViewFromRow(authUserRowFrom(user)),
+		Session:            AuthSessionView{ExpiresAt: session.ExpiresAt, IdleExpiresAt: session.IdleExpiresAt},
+		CSRFToken:          csrf,
+		RateLimitLimit:     authLoginMaxAttempts,
+		RateLimitRemaining: rlRemain,
+		RateLimitReset:     rlReset,
+		HasRateLimit:       true,
 	}, nil
 }
 

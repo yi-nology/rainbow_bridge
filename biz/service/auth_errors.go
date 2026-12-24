@@ -21,11 +21,15 @@ const (
 
 // AuthError 携带 HTTP 状态、业务 code 与 error_type,供 HTTP 层统一映射。
 type AuthError struct {
-	HTTPStatus int
-	Code       int
-	ErrorType  string
-	Message    string
-	RetryAfter int // 仅 429 使用,单位秒
+	HTTPStatus         int
+	Code               int
+	ErrorType          string
+	Message            string
+	RetryAfter         int // 仅 429 使用,单位秒
+	RateLimitLimit     int
+	RateLimitRemaining int
+	RateLimitReset     int
+	HasRateLimit       bool
 }
 
 func (e *AuthError) Error() string {

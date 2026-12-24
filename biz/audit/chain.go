@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,7 @@ type ListQuery struct {
 	Action       string
 	Actor        string
 	Scope        string
+	AfterSeq     int64
 	Limit        int
 	Offset       int
 }
@@ -65,12 +67,16 @@ type DistributedLocker interface {
 // Ledger appends and verifies tamper-evident audit entries backed by oekit/pkg/auditchain
 // and mirrors every event to oagentkit/obs/audit.
 type Ledger struct {
-	db     *gorm.DB
-	chain  *auditchain.Chain[model.AuditChainEntry]
-	logger *obsaudit.Logger
-	clock  timex.Clock
-	locker DistributedLocker
-	mu     sync.Mutex
+	db           *gorm.DB
+	chain        *auditchain.Chain[model.AuditChainEntry]
+	logger       *obsaudit.Logger
+	clock        timex.Clock
+	locker       DistributedLocker
+	mu           sync.Mutex
+	verifyMu     sync.Mutex
+	cachedVerify VerifyReport
+	cachedSeq    int64
+	cachedAt     time.Time
 }
 
 // NewLedger constructs a tamper-evident audit ledger on top of the application GORM DB.
@@ -258,6 +264,9 @@ func (l *Ledger) List(ctx context.Context, q ListQuery) ([]model.AuditChainEntry
 	if v := strings.TrimSpace(q.Scope); v != "" {
 		tx = tx.Where("scope = ?", v)
 	}
+	if q.AfterSeq > 0 {
+		tx = tx.Where("seq > ?", q.AfterSeq)
+	}
 
 	var total int64
 	if err := tx.Count(&total).Error; err != nil {
@@ -274,13 +283,66 @@ func (l *Ledger) List(ctx context.Context, q ListQuery) ([]model.AuditChainEntry
 	}
 
 	var rows []model.AuditChainEntry
+	if q.AfterSeq > 0 {
+		if err := tx.Order("seq ASC").Limit(limit).Find(&rows).Error; err != nil {
+			return nil, 0, errors.Wrap(err, "list audit chain entries after cursor")
+		}
+		return rows, total, nil
+	}
 	if err := tx.Order("seq DESC").Limit(limit).Offset(offset).Find(&rows).Error; err != nil {
 		return nil, 0, errors.Wrap(err, "list audit chain entries")
 	}
 	return rows, total, nil
 }
 
-// Verify checks every entry in the hash chain from Seq 1 to head and reports the first break if tampered.
+const auditVerifyBatchSize = 1000
+
+// gormAuditRecordSource streams audit_chain_entry rows in fixed keyset batches
+// so Verify runs in O(1) memory regardless of audit chain length.
+type gormAuditRecordSource struct {
+	ctx       context.Context
+	db        *gorm.DB
+	batchSize int
+	lastSeq   int64
+	buf       []auditchain.Record
+	idx       int
+	count     int64
+}
+
+func (s *gormAuditRecordSource) Next() (auditchain.Record, error) {
+	if s.idx < len(s.buf) {
+		rec := s.buf[s.idx]
+		s.idx++
+		s.count++
+		return rec, nil
+	}
+	var rows []model.AuditChainEntry
+	if err := s.db.WithContext(s.ctx).
+		Where("seq > ?", s.lastSeq).
+		Order("seq ASC").
+		Limit(s.batchSize).
+		Find(&rows).Error; err != nil {
+		return auditchain.Record{}, err
+	}
+	if len(rows) == 0 {
+		return auditchain.Record{}, io.EOF
+	}
+	s.buf = make([]auditchain.Record, len(rows))
+	for i, row := range rows {
+		s.buf[i] = auditchain.Record{
+			ID:        row.ID,
+			Canonical: strings.Join(canonicalAuditRow(row), "\x1f"),
+			PrevHash:  row.PrevHash,
+			Hash:      row.EntryHash,
+		}
+	}
+	s.lastSeq = rows[len(rows)-1].Seq
+	s.idx = 1
+	s.count++
+	return s.buf[0], nil
+}
+
+// Verify checks every entry in the hash chain from Seq 1 to head using bounded-memory streaming.
 func (l *Ledger) Verify(ctx context.Context) (VerifyReport, error) {
 	report := VerifyReport{
 		Valid:      true,
@@ -289,27 +351,19 @@ func (l *Ledger) Verify(ctx context.Context) (VerifyReport, error) {
 	if l == nil || l.db == nil {
 		return report, nil
 	}
-	var rows []model.AuditChainEntry
-	if err := l.db.WithContext(ctx).Order("seq ASC").Find(&rows).Error; err != nil {
-		return report, errors.Wrap(err, "load audit chain for verification")
+	src := &gormAuditRecordSource{
+		ctx:       ctx,
+		db:        l.db,
+		batchSize: auditVerifyBatchSize,
 	}
-	report.Total = int64(len(rows))
-	if len(rows) == 0 {
-		return report, nil
-	}
-
-	records := make([]auditchain.Record, 0, len(rows))
-	for _, row := range rows {
-		records = append(records, auditchain.Record{
-			ID:        row.ID,
-			Canonical: strings.Join(canonicalAuditRow(row), "\x1f"),
-			PrevHash:  row.PrevHash,
-			Hash:      row.EntryHash,
-		})
-	}
-	res, err := auditchain.Verify(auditchain.SliceSource(records))
+	res, err := auditchain.Verify(src)
 	if err != nil {
 		return report, errors.Wrap(err, "verify audit chain")
+	}
+	report.Total = src.count
+	if src.count == 0 {
+		l.storeVerifyCache(report, 0)
+		return report, nil
 	}
 	report.Valid = res.OK
 	report.Checked = res.Checked
@@ -321,10 +375,10 @@ func (l *Ledger) Verify(ctx context.Context) (VerifyReport, error) {
 	}
 	if !res.OK {
 		report.BrokenID = res.FirstBrokenID
-		for _, row := range rows {
-			if row.ID == res.FirstBrokenID {
-				report.FirstBrokenSeq = row.Seq
-				break
+		if report.BrokenID != "" {
+			var broken model.AuditChainEntry
+			if qErr := l.db.WithContext(ctx).Select("seq").Where("id = ?", report.BrokenID).First(&broken).Error; qErr == nil {
+				report.FirstBrokenSeq = broken.Seq
 			}
 		}
 		logx.Delegating("audit").Error("audit chain verification failed",
@@ -333,7 +387,43 @@ func (l *Ledger) Verify(ctx context.Context) (VerifyReport, error) {
 			"reason", res.Reason,
 		)
 	}
+	l.storeVerifyCache(report, src.lastSeq)
 	return report, nil
+}
+
+// VerifyCached returns a recent verification report when the audit head sequence has not
+// changed and maxAge has not elapsed; otherwise it performs a full streaming verification.
+func (l *Ledger) VerifyCached(ctx context.Context, maxAge time.Duration) (VerifyReport, error) {
+	if l == nil || l.db == nil {
+		return VerifyReport{Valid: true, VerifiedAt: time.Now().UTC()}, nil
+	}
+	if maxAge <= 0 {
+		return l.Verify(ctx)
+	}
+	var maxSeq int64
+	if err := l.db.WithContext(ctx).Model(&model.AuditChainEntry{}).Select("COALESCE(MAX(seq), 0)").Scan(&maxSeq).Error; err != nil {
+		return l.Verify(ctx)
+	}
+	now := l.clock.Now().UTC()
+	l.verifyMu.Lock()
+	if !l.cachedAt.IsZero() && l.cachedSeq == maxSeq && now.Sub(l.cachedAt) <= maxAge {
+		cached := l.cachedVerify
+		l.verifyMu.Unlock()
+		return cached, nil
+	}
+	l.verifyMu.Unlock()
+	return l.Verify(ctx)
+}
+
+func (l *Ledger) storeVerifyCache(report VerifyReport, headSeq int64) {
+	if l == nil {
+		return
+	}
+	l.verifyMu.Lock()
+	l.cachedVerify = report
+	l.cachedSeq = headSeq
+	l.cachedAt = l.clock.Now().UTC()
+	l.verifyMu.Unlock()
 }
 
 func encodeRedactedDetail(detail any) string {

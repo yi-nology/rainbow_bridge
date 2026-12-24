@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
@@ -365,11 +366,13 @@ func ListAuditHandler(ctx context.Context, c *app.RequestContext) {
 	}
 	limit, _ := strconv.Atoi(strings.TrimSpace(c.Query("limit")))
 	offset, _ := strconv.Atoi(strings.TrimSpace(c.Query("offset")))
+	afterSeq, _ := strconv.ParseInt(strings.TrimSpace(c.Query("after_seq")), 10, 64)
 	items, total, err := appService.AuditLedger().List(handler.EnrichContext(ctx, c), audit.ListQuery{
 		ResourceType: strings.TrimSpace(c.Query("resource_type")),
 		Action:       strings.TrimSpace(c.Query("action")),
 		Actor:        strings.TrimSpace(c.Query("actor")),
 		Scope:        strings.TrimSpace(c.Query("scope")),
+		AfterSeq:     afterSeq,
 		Limit:        limit,
 		Offset:       offset,
 	})
@@ -377,9 +380,14 @@ func ListAuditHandler(ctx context.Context, c *app.RequestContext) {
 		writeErr(c, err)
 		return
 	}
+	var nextAfterSeq int64
+	if afterSeq > 0 && len(items) > 0 {
+		nextAfterSeq = items[len(items)-1].Seq
+	}
 	writeOK(c, consts.StatusOK, map[string]any{
-		"items": items,
-		"total": total,
+		"items":          items,
+		"total":          total,
+		"next_after_seq": nextAfterSeq,
 	})
 }
 
@@ -411,7 +419,7 @@ func AuditHealthHandler(ctx context.Context, c *app.RequestContext) {
 		resp["ai"] = aiEngine.Status()
 	}
 	if appService != nil && appService.AuditLedger() != nil {
-		if report, err := appService.AuditLedger().Verify(handler.EnrichContext(ctx, c)); err == nil {
+		if report, err := appService.AuditLedger().VerifyCached(handler.EnrichContext(ctx, c), 10*time.Second); err == nil {
 			resp["audit_chain"] = report
 		}
 	}

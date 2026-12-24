@@ -86,6 +86,13 @@ func writeAuthError(c *app.RequestContext, err error) {
 		authErr = service.AuthUnavailableError(err)
 	}
 	c.Header("Cache-Control", "no-store")
+	if authErr.HasRateLimit && authErr.RateLimitLimit > 0 {
+		c.Header("X-RateLimit-Limit", strconv.Itoa(authErr.RateLimitLimit))
+		c.Header("X-RateLimit-Remaining", strconv.Itoa(authErr.RateLimitRemaining))
+		if authErr.RateLimitReset > 0 {
+			c.Header("X-RateLimit-Reset", strconv.Itoa(authErr.RateLimitReset))
+		}
+	}
 	if authErr.HTTPStatus == consts.StatusTooManyRequests && authErr.RetryAfter > 0 {
 		c.Header("Retry-After", strconv.Itoa(authErr.RetryAfter))
 	}
@@ -207,6 +214,13 @@ func Login(ctx context.Context, c *app.RequestContext) {
 	settings := svc.AuthSettings()
 	setSessionCookie(c, service.BuildSessionCookie(settings, result.Token, result.Session.ExpiresAt, time.Now().UTC()))
 	c.Header("Cache-Control", "no-store")
+	if result.HasRateLimit && result.RateLimitLimit > 0 {
+		c.Header("X-RateLimit-Limit", strconv.Itoa(result.RateLimitLimit))
+		c.Header("X-RateLimit-Remaining", strconv.Itoa(result.RateLimitRemaining))
+		if result.RateLimitReset > 0 {
+			c.Header("X-RateLimit-Reset", strconv.Itoa(result.RateLimitReset))
+		}
+	}
 	c.JSON(consts.StatusOK, authSessionEnvelopeJSON{Code: 0, Msg: "success", Data: sessionPayload(result.User, result.Session, result.CSRFToken)})
 }
 

@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oekit/concurrency/ratelimit"
@@ -26,7 +27,17 @@ const (
 // authRateLimiter wraps oekit/concurrency/ratelimit.KeyedLimiterOf with bounded capacity
 // and idle eviction; when capacity is saturated, unknown sources fail closed with 429.
 type authRateLimiter struct {
-	keyed *ratelimit.KeyedLimiterOf[string]
+	keyed      *ratelimit.KeyedLimiterOf[string]
+	now        func() time.Time
+	window     time.Duration
+	mu         sync.Mutex
+	usage      map[string]*authRateUsage
+	maxEntries int
+}
+
+type authRateUsage struct {
+	count   int
+	resetAt time.Time
 }
 
 func newAuthRateLimiter(now func() time.Time) *authRateLimiter {
@@ -43,20 +54,76 @@ func newAuthRateLimiter(now func() time.Time) *authRateLimiter {
 		ratelimit.WithClock[string](now),
 		ratelimit.WithOverCapRetryAfter[string](authLoginWindow),
 	)
-	return &authRateLimiter{keyed: keyed}
+	return &authRateLimiter{
+		keyed:      keyed,
+		now:        now,
+		window:     authLoginWindow,
+		usage:      make(map[string]*authRateUsage, 64),
+		maxEntries: authRateLimiterMaxKeys,
+	}
 }
 
 // allow 记一次尝试并返回是否允许;被拒绝时给出建议的 Retry-After 秒数。
 func (l *authRateLimiter) allow(key string) (bool, int) {
-	retryAfter, allowed := l.keyed.AllowWithRetryAfter(key)
-	if allowed {
-		return true, 0
+	allowed, retryAfter, _, _ := l.allowWithStatus(key)
+	return allowed, retryAfter
+}
+
+// allowWithStatus evaluates the per-IP limiter and returns Retry-After plus
+// X-RateLimit-Remaining / X-RateLimit-Reset metadata for HTTP response headers.
+func (l *authRateLimiter) allowWithStatus(key string) (allowed bool, retryAfterSec int, remaining int, resetSec int) {
+	if l == nil || l.keyed == nil {
+		return true, 0, authLoginMaxAttempts - 1, int(math.Ceil(authLoginWindow.Seconds()))
 	}
-	seconds := int(math.Ceil(retryAfter.Seconds()))
+	waitDur, ok := l.keyed.AllowWithRetryAfter(key)
+	now := l.now().UTC()
+	if ok {
+		rem, reset := l.recordAllowed(key, now)
+		return true, 0, rem, reset
+	}
+	seconds := int(math.Ceil(waitDur.Seconds()))
 	if seconds < 1 {
 		seconds = 1
 	}
-	return false, seconds
+	l.mu.Lock()
+	if u, exists := l.usage[key]; exists && now.Before(u.resetAt) {
+		if remReset := int(math.Ceil(u.resetAt.Sub(now).Seconds())); remReset > seconds {
+			seconds = remReset
+		}
+	}
+	l.mu.Unlock()
+	return false, seconds, 0, seconds
+}
+
+func (l *authRateLimiter) recordAllowed(key string, now time.Time) (remaining int, resetSec int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.usage) >= l.maxEntries {
+		for k, u := range l.usage {
+			if !now.Before(u.resetAt) {
+				delete(l.usage, k)
+			}
+		}
+		if len(l.usage) >= l.maxEntries {
+			// Fail open on accounting map only (limiter itself already bounded by KeyedLimiterOf).
+			return 0, int(math.Ceil(l.window.Seconds()))
+		}
+	}
+	u, exists := l.usage[key]
+	if !exists || !now.Before(u.resetAt) {
+		u = &authRateUsage{resetAt: now.Add(l.window)}
+		l.usage[key] = u
+	}
+	u.count++
+	remaining = authLoginMaxAttempts - u.count
+	if remaining < 0 {
+		remaining = 0
+	}
+	resetSec = int(math.Ceil(u.resetAt.Sub(now).Seconds()))
+	if resetSec < 1 {
+		resetSec = 1
+	}
+	return remaining, resetSec
 }
 
 // authComputeLimiter 限制每进程密码计算并发数;繁忙立即返回 503,不无界排队。

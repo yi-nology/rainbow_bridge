@@ -131,6 +131,19 @@ func (dao *PipelineDAO) List(ctx context.Context, db *gorm.DB, environmentKey st
 	return dao.ListByEnvironmentID(ctx, db, env.EnvironmentID, isActive, page, pageSize)
 }
 
+// ListAllActive returns all live pipelines across active environments in deterministic order.
+func (dao *PipelineDAO) ListAllActive(ctx context.Context, db *gorm.DB, isActive *bool) ([]model.Pipeline, error) {
+	tx := db.WithContext(ctx).Where("active_slot = ?", model.ActiveSlotActive)
+	if isActive != nil {
+		tx = tx.Where("is_active = ?", *isActive)
+	}
+	var entities []model.Pipeline
+	if err := tx.Order("sort_order ASC, created_at ASC, id ASC").Find(&entities).Error; err != nil {
+		return nil, err
+	}
+	return entities, nil
+}
+
 func (dao *PipelineDAO) ListByEnvironmentID(ctx context.Context, db *gorm.DB, environmentID string,
 	isActive *bool, page, pageSize int) ([]model.Pipeline, error) {
 	tx := db.WithContext(ctx).

@@ -21,12 +21,12 @@ type ConfigReleaseVersion struct {
 	StoragePrefix        string     `gorm:"size:255;not null;default:''" json:"-"`
 	StorageAttempt       string     `gorm:"size:36;not null;default:''" json:"-"`
 	LegacyLocal          bool       `gorm:"not null;default:false" json:"-"`
-	ID                   uint       `gorm:"primaryKey" json:"id"`
+	ID                   uint       `gorm:"primaryKey;index:idx_release_version_scope_del_id,priority:3" json:"id"`
 	SnapshotID           string     `gorm:"size:64;uniqueIndex:uk_release_snapshot;not null" json:"snapshot_id"`
-	ScopeID              string     `gorm:"size:36;not null;default:'';index:idx_release_version_scope" json:"scope_id"`
+	ScopeID              string     `gorm:"size:36;not null;default:'';index:idx_release_version_scope;index:idx_release_version_scope_ver,priority:1;index:idx_release_version_scope_del_id,priority:1" json:"scope_id"`
 	EnvironmentKey       string     `gorm:"size:191;not null" json:"environment_key"`
 	PipelineKey          string     `gorm:"size:191;not null" json:"pipeline_key"`
-	Version              string     `gorm:"size:64;not null" json:"version"`
+	Version              string     `gorm:"size:64;not null;index:idx_release_version_scope_ver,priority:2" json:"version"`
 	CreationRequestID    string     `gorm:"size:64;uniqueIndex:uk_release_request;not null" json:"creation_request_id"`
 	RequestFingerprint   string     `gorm:"size:64;not null" json:"request_fingerprint"`
 	SourceFreezeRevision int64      `gorm:"not null" json:"source_freeze_revision"`
@@ -42,7 +42,7 @@ type ConfigReleaseVersion struct {
 	Reason               string     `gorm:"size:500;not null" json:"reason"`
 	Actor                string     `gorm:"size:64;not null" json:"actor"`
 	CreatedAt            time.Time  `json:"created_at"`
-	DeletedAt            *time.Time `gorm:"index" json:"deleted_at"`
+	DeletedAt            *time.Time `gorm:"index;index:idx_release_version_scope_del_id,priority:2" json:"deleted_at"`
 	DeletedBy            string     `gorm:"size:64;not null;default:''" json:"deleted_by"`
 	DeleteReason         string     `gorm:"size:500;not null;default:''" json:"delete_reason"`
 }
@@ -84,11 +84,11 @@ func (ConfigReleaseHead) TableName() string { return "config_release_head" }
 
 // ConfigReleaseEvent 是追加式创建／切换审计;唯一 (event_type, request_id) 支撑幂等确认。
 type ConfigReleaseEvent struct {
-	ID                 uint      `gorm:"primaryKey" json:"id"`
+	ID                 uint      `gorm:"primaryKey;index:idx_release_event_scope_seq,priority:2" json:"id"`
 	EventType          string    `gorm:"uniqueIndex:uk_release_event_request,priority:1;size:16;not null" json:"event_type"`
 	RequestID          string    `gorm:"uniqueIndex:uk_release_event_request,priority:2;size:64;not null" json:"request_id"`
 	RequestFingerprint string    `gorm:"size:64;not null" json:"request_fingerprint"`
-	ScopeID            string    `gorm:"size:36;not null;default:'';index:idx_release_event_scope_id" json:"scope_id"`
+	ScopeID            string    `gorm:"size:36;not null;default:'';index:idx_release_event_scope_id;index:idx_release_event_scope_seq,priority:1" json:"scope_id"`
 	EnvironmentKey     string    `gorm:"index:idx_release_event_scope,priority:1;size:191;not null" json:"environment_key"`
 	PipelineKey        string    `gorm:"index:idx_release_event_scope,priority:2;size:191;not null" json:"pipeline_key"`
 	SnapshotID         string    `gorm:"size:64;not null" json:"snapshot_id"`

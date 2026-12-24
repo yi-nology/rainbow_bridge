@@ -527,6 +527,11 @@ func (e *Engine) runMaintenanceTick(_ context.Context) {
 			aiLog.Warn("prune old ai_workflow_event rows failed", logx.ErrKey, err)
 		}
 	}
+	if e.svc != nil {
+		if err := e.svc.EnsureAuthSessionsReady(tickCtx); err != nil {
+			aiLog.Warn("periodic prune expired auth sessions failed", logx.ErrKey, err)
+		}
+	}
 }
 
 func (e *Engine) getOrCreateSession(ctx context.Context, sessionID string) (*runtime.Session, error) {

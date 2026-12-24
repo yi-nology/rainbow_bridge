@@ -72,6 +72,7 @@ const (
 	usernameKey      contextKey = "username"
 	userRoleKey      contextKey = "user_role"
 	clientVersionKey contextKey = "client_version"
+	requestIDKey     contextKey = "request_id"
 )
 
 // ContextWithUserID stores user ID into context.
@@ -114,6 +115,26 @@ func GetClientVersion(ctx context.Context) string {
 	}
 	if version, ok := v.(string); ok {
 		return version
+	}
+	return ""
+}
+
+// ContextWithRequestID stores a validated request correlation ID into context.
+func ContextWithRequestID(ctx context.Context, requestID string) context.Context {
+	return context.WithValue(ctx, requestIDKey, requestID)
+}
+
+// GetRequestID retrieves the request correlation ID from context.
+func GetRequestID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v := ctx.Value(requestIDKey)
+	if v == nil {
+		return ""
+	}
+	if id, ok := v.(string); ok {
+		return id
 	}
 	return ""
 }

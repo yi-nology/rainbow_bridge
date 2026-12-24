@@ -26,14 +26,14 @@ func (AuthUser) TableName() string { return "auth_users" }
 type AuthSession struct {
 	ID                int64      `gorm:"primaryKey" json:"id"`
 	TokenHash         string     `gorm:"uniqueIndex:uk_auth_session_token;size:64;not null" json:"-"`
-	UserID            int64      `gorm:"index:idx_auth_session_user;not null" json:"user_id"`
+	UserID            int64      `gorm:"index:idx_auth_session_user;index:idx_auth_session_user_active,priority:1;not null" json:"user_id"`
 	CredentialVersion int64      `gorm:"not null" json:"credential_version"`
 	CSRFToken         string     `gorm:"size:64;not null" json:"-"`
 	CreatedAt         time.Time  `json:"created_at"`
 	LastSeenAt        time.Time  `json:"last_seen_at"`
-	ExpiresAt         time.Time  `gorm:"index:idx_auth_session_expires" json:"expires_at"`
+	ExpiresAt         time.Time  `gorm:"index:idx_auth_session_expires;index:idx_auth_session_user_active,priority:3" json:"expires_at"`
 	IdleExpiresAt     time.Time  `gorm:"index:idx_auth_session_idle" json:"idle_expires_at"`
-	RevokedAt         *time.Time `gorm:"index:idx_auth_session_revoked" json:"revoked_at"`
+	RevokedAt         *time.Time `gorm:"index:idx_auth_session_revoked;index:idx_auth_session_user_active,priority:2" json:"revoked_at"`
 }
 
 func (AuthSession) TableName() string { return "auth_sessions" }

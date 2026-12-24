@@ -247,6 +247,9 @@ func InitializeWithConfig(cfg *appconfig.Config, buildConfig BuildConfig, backup
 		server.WithStreamBody(true),
 		server.WithDisablePreParseMultipartForm(true),
 		server.WithMaxRequestBodySize(int(maxBodyBytes)),
+		server.WithReadTimeout(30 * time.Second),
+		server.WithIdleTimeout(120 * time.Second),
+		server.WithMaxHeaderBytes(1 << 20),
 		server.WithExitWaitTime(5 * time.Second),
 	}
 	if basePath != "" {
@@ -391,6 +394,9 @@ func InitializeWithConfig(cfg *appconfig.Config, buildConfig BuildConfig, backup
 		))
 	}
 
+	// Register request correlation before infra probes and domain routes so every response carries X-Request-Id.
+	h.Use(middleware.RequestCorrelation())
+
 	// Register health check routes (/healthz) backed by oekit/hertz/health.
 	checkers := []*health.Checker{
 		health.NamedDBChecker("database", sqlDB),
@@ -414,6 +420,7 @@ func InitializeWithConfig(cfg *appconfig.Config, buildConfig BuildConfig, backup
 	h.Use(middleware.Recovery())
 	h.Use(middleware.Logging())
 	h.Use(middleware.CORS(&cfg.CORS, authOrigins, basePath, appconfig.AuthEnabled(cfg)))
+	h.Use(middleware.RequestBodyLimit(basePath))
 	h.Use(middleware.DistributedMaintenance(svc, cfg, basePath))
 	h.Use(middleware.Auth())
 	// 管理接口统一鉴权:默认拒绝,公开范围在中间件内按方法 + 路由精确匹配

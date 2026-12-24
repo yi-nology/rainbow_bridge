@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/yi-nology/rainbow_bridge/biz/handler"
 	runtime "github.com/yi-nology/rainbow_bridge/biz/model/runtime"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 	"github.com/yi-nology/rainbow_bridge/biz/service"
 )
 
@@ -74,14 +75,27 @@ func ExportStatic(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
-	result, err := svc.ExportActiveReleasePackageWithScope(handler.EnrichContext(ctx, c),
-		environmentKey, pipelineKey, scopeID)
+	result, err := svc.ExportActiveReleasePackageConditional(handler.EnrichContext(ctx, c),
+		environmentKey, pipelineKey, scopeID, string(c.GetHeader("If-None-Match")))
 	if err != nil {
 		writeRuntimeServiceError(c, err)
 		return
 	}
+	if result.NotModified {
+		c.Header("Cache-Control", "no-store")
+		c.Header("ETag", result.ETag)
+		c.Header("X-Rainbow-Snapshot-Id", result.SnapshotID)
+		c.Header("X-Rainbow-Version", result.Version)
+		observability.Default().RuntimeZip304Total.Inc()
+		c.SetStatusCode(consts.StatusNotModified)
+		c.Response.ResetBody()
+		return
+	}
 	defer os.Remove(result.TempPath)
 	c.Header("Cache-Control", "no-store")
+	if result.ETag != "" {
+		c.Header("ETag", result.ETag)
+	}
 	c.Header("Content-Type", "application/zip")
 	c.Header("X-Rainbow-Snapshot-Id", result.SnapshotID)
 	c.Header("X-Rainbow-Version", result.Version)
@@ -98,6 +112,14 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 		})
 		return
 	}
-
+	etag := service.RuntimeOverviewETag(resp)
+	c.Header("Cache-Control", "no-store")
+	c.Header("ETag", etag)
+	if service.ETagMatchesIfNoneMatch(string(c.GetHeader("If-None-Match")), etag) {
+		observability.Default().Runtime304Total.Inc()
+		c.SetStatusCode(consts.StatusNotModified)
+		c.Response.ResetBody()
+		return
+	}
 	c.JSON(consts.StatusOK, resp)
 }

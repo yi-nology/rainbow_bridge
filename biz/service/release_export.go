@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/db"
 	"github.com/yi-nology/rainbow_bridge/biz/dal/model"
+	"github.com/yi-nology/rainbow_bridge/biz/observability"
 )
 
 // 版本静态包:配置与资源的数据包(不作为业务网页、旧导入格式或备份恢复包)。
@@ -46,15 +47,18 @@ type ReleaseStaticExportInput struct {
 	PipelineKey        string
 	Version            string
 	ExpectedSnapshotID string
+	IfNoneMatch        string
 }
 
-// ReleaseStaticExportResult 是已生成的临时 ZIP;调用方负责删除 TempPath。
+// ReleaseStaticExportResult 是已生成的临时 ZIP 或 304 未修改信号;200 时调用方负责删除 TempPath。
 type ReleaseStaticExportResult struct {
-	SnapshotID string
-	Version    string
-	FileName   string
-	TempPath   string
-	Size       int64
+	SnapshotID  string
+	Version     string
+	FileName    string
+	TempPath    string
+	Size        int64
+	ETag        string
+	NotModified bool
 }
 
 // releaseStaticExportPlan 是一次导出已固定的元数据与资源清单。
@@ -66,7 +70,7 @@ type releaseStaticExportPlan struct {
 }
 
 // ReleaseStaticExport 生成版本静态包:先固定范围与版本行并校验摘要,再逐份读取资源、
-// 边校验边写入临时 ZIP;任一步失败都删除临时文件,不产生半成品。
+// 边校验边写入临时 ZIP;命中 If-None-Match 返回 NotModified;小包命中有界缓存避免重复读盘与构包。
 func (s *Service) ReleaseStaticExport(ctx context.Context, input ReleaseStaticExportInput) (*ReleaseStaticExportResult, error) {
 	environmentKey := strings.TrimSpace(input.EnvironmentKey)
 	pipelineKey := strings.TrimSpace(input.PipelineKey)
@@ -97,6 +101,37 @@ func (s *Service) ReleaseStaticExport(ctx context.Context, input ReleaseStaticEx
 		}
 		return nil, err
 	}
+	etag := ReleaseStaticZipETag(releaseStaticSelectionMode, plan.versionRow.SnapshotID, plan.versionRow.ManifestSha256)
+	if releaseExportPauseHookForTest == nil && ETagMatchesIfNoneMatch(input.IfNoneMatch, etag) {
+		return &ReleaseStaticExportResult{
+			SnapshotID:  plan.versionRow.SnapshotID,
+			Version:     plan.versionRow.Version,
+			ETag:        etag,
+			NotModified: true,
+		}, nil
+	}
+	uncompressed := releaseStaticPlanUncompressedBytes(plan)
+	if uncompressed > releaseExportMaxOutputByte {
+		return nil, releaseExportLimitError(uncompressed)
+	}
+	fileName := releaseStaticFileName(plan.versionRow.SnapshotID, plan.versionRow.Version)
+	if s.releaseZipCache != nil && releaseExportPauseHookForTest == nil {
+		if _, cachedBytes, ok := s.releaseZipCache.get(plan.versionRow.SnapshotID, plan.versionRow.ManifestSha256, releaseExportMaxOutputByte); ok {
+			tempPath, size, writeErr := writeBytesToTempFile(releaseExportTempPrefix, cachedBytes)
+			if writeErr != nil {
+				return nil, writeErr
+			}
+			observability.Default().RuntimeZipCacheHits.Inc()
+			return &ReleaseStaticExportResult{
+				SnapshotID: plan.versionRow.SnapshotID,
+				Version:    plan.versionRow.Version,
+				FileName:   fileName,
+				TempPath:   tempPath,
+				Size:       size,
+				ETag:       etag,
+			}, nil
+		}
+	}
 	storage, err := s.snapshotStore(ctx, s.logic, plan.versionRow)
 	if err != nil {
 		return nil, err
@@ -108,12 +143,18 @@ func (s *Service) ReleaseStaticExport(ctx context.Context, input ReleaseStaticEx
 	if err != nil {
 		return nil, err
 	}
+	if s.releaseZipCache != nil && releaseExportPauseHookForTest == nil && size > 0 && size <= s.releaseZipCache.maxItem {
+		if data, readErr := os.ReadFile(tempPath); readErr == nil {
+			s.releaseZipCache.put(plan.versionRow.SnapshotID, plan.versionRow.ManifestSha256, fileName, data, uncompressed)
+		}
+	}
 	return &ReleaseStaticExportResult{
 		SnapshotID: plan.versionRow.SnapshotID,
 		Version:    plan.versionRow.Version,
-		FileName:   releaseStaticFileName(plan.versionRow.SnapshotID, plan.versionRow.Version),
+		FileName:   fileName,
 		TempPath:   tempPath,
 		Size:       size,
+		ETag:       etag,
 	}, nil
 }
 
@@ -425,6 +466,17 @@ func writeReleaseStaticAsset(ctx context.Context, writer *zip.Writer, storage re
 	return nil
 }
 
+func releaseStaticPlanUncompressedBytes(plan *releaseStaticExportPlan) int64 {
+	if plan == nil {
+		return 0
+	}
+	total := int64(len(plan.configJSON) + len(plan.manifest))
+	for _, asset := range plan.assets {
+		total += asset.Size
+	}
+	return total
+}
+
 // releaseExportLimitError 未压缩输出总量超限(不影响该版本在线读取)。
 func releaseExportLimitError(actual int64) *ReleaseError {
 	return releaseLimitExceededError(ReleaseLimitInfo{Item: "export_uncompressed_bytes", Limit: releaseExportMaxOutputByte, Actual: actual})
@@ -458,6 +510,12 @@ func releaseStaticFileName(snapshotID, version string) string {
 // head 固定一次生效版本并复用发布构包器;不按 env/pipeline 重新解析另一代。
 func (s *Service) ExportActiveReleasePackageWithScope(ctx context.Context,
 	environmentKey, pipelineKey, requestedScopeID string) (result *ReleaseStaticExportResult, err error) {
+	return s.ExportActiveReleasePackageConditional(ctx, environmentKey, pipelineKey, requestedScopeID, "")
+}
+
+// ExportActiveReleasePackageConditional supports ETag/If-None-Match short-circuiting and immutable ZIP caching.
+func (s *Service) ExportActiveReleasePackageConditional(ctx context.Context,
+	environmentKey, pipelineKey, requestedScopeID, ifNoneMatch string) (result *ReleaseStaticExportResult, err error) {
 	environmentKey = strings.TrimSpace(environmentKey)
 	pipelineKey = strings.TrimSpace(pipelineKey)
 	if environmentKey == "" || pipelineKey == "" {
@@ -497,12 +555,43 @@ func (s *Service) ExportActiveReleasePackageWithScope(ctx context.Context,
 	if row.ScopeID != scope.ScopeID {
 		return nil, releaseIncompleteError("active snapshot belongs to another scope generation")
 	}
+	etag := ReleaseStaticZipETag(model.ReleaseSelectionActive, row.SnapshotID, row.ManifestSha256)
+	if releaseExportPauseHookForTest == nil && ETagMatchesIfNoneMatch(ifNoneMatch, etag) {
+		return &ReleaseStaticExportResult{
+			SnapshotID:  row.SnapshotID,
+			Version:     row.Version,
+			ETag:        etag,
+			NotModified: true,
+		}, nil
+	}
+	fileName := releaseStaticFileName(row.SnapshotID, row.Version)
 	plan, err := s.buildReleaseStaticPlanFromVersion(ctx, row)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, releaseExportContextError(ctx.Err())
 		}
 		return nil, err
+	}
+	uncompressed := releaseStaticPlanUncompressedBytes(plan)
+	if uncompressed > releaseExportMaxOutputByte {
+		return nil, releaseExportLimitError(uncompressed)
+	}
+	if s.releaseZipCache != nil && releaseExportPauseHookForTest == nil {
+		if _, cachedBytes, ok := s.releaseZipCache.get(row.SnapshotID, row.ManifestSha256, releaseExportMaxOutputByte); ok {
+			tempPath, size, writeErr := writeBytesToTempFile(releaseExportTempPrefix, cachedBytes)
+			if writeErr != nil {
+				return nil, writeErr
+			}
+			observability.Default().RuntimeZipCacheHits.Inc()
+			return &ReleaseStaticExportResult{
+				SnapshotID: row.SnapshotID,
+				Version:    row.Version,
+				FileName:   fileName,
+				TempPath:   tempPath,
+				Size:       size,
+				ETag:       etag,
+			}, nil
+		}
 	}
 	storage, err := s.snapshotStore(ctx, s.logic, row)
 	if err != nil {
@@ -515,11 +604,17 @@ func (s *Service) ExportActiveReleasePackageWithScope(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
+	if s.releaseZipCache != nil && releaseExportPauseHookForTest == nil && size > 0 && size <= s.releaseZipCache.maxItem {
+		if data, readErr := os.ReadFile(tempPath); readErr == nil {
+			s.releaseZipCache.put(row.SnapshotID, row.ManifestSha256, fileName, data, uncompressed)
+		}
+	}
 	return &ReleaseStaticExportResult{
 		SnapshotID: row.SnapshotID,
 		Version:    row.Version,
-		FileName:   releaseStaticFileName(row.SnapshotID, row.Version),
+		FileName:   fileName,
 		TempPath:   tempPath,
 		Size:       size,
+		ETag:       etag,
 	}, nil
 }

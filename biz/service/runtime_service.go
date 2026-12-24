@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"path"
 	"regexp"
 	"strings"
@@ -12,38 +15,36 @@ import (
 
 // --------------------- Runtime operations ---------------------
 
-// GetRuntimeOverview returns all environments and their pipelines.
+// GetRuntimeOverview returns all active environments and their active pipelines in two queries.
 func (s *Service) GetRuntimeOverview(ctx context.Context) (*runtime.RuntimeOverviewResponse, error) {
 	isActive := true
 	envs, err := s.logic.environmentDAO.List(ctx, s.logic.db, &isActive, 0, 0)
 	if err != nil {
 		return nil, err
 	}
+	allPipelines, err := s.logic.pipelineDAO.ListAllActive(ctx, s.logic.db, &isActive)
+	if err != nil {
+		return nil, err
+	}
+	byEnvID := make(map[string][]*runtime.PipelineOverview, len(envs))
+	for _, pl := range allPipelines {
+		byEnvID[pl.EnvironmentID] = append(byEnvID[pl.EnvironmentID], &runtime.PipelineOverview{
+			ScopeId:       pl.ScopeID,
+			EnvironmentId: pl.EnvironmentID,
+			PipelineKey:   pl.PipelineKey,
+			PipelineName:  pl.PipelineName,
+			// 公开 overview 链路也带上管理端配置的排序语义,消费端无需管理员凭据即可还原顺序。
+			SortOrder: int32(pl.SortOrder), // #nosec G115 -- sort order is a small non-negative int
+		})
+	}
 
 	var envOverviews []*runtime.EnvironmentOverview
 	for _, env := range envs {
-		pipelines, err := s.logic.pipelineDAO.List(ctx, s.logic.db, env.EnvironmentKey, &isActive, 0, 0)
-		if err != nil {
-			return nil, err
-		}
-
-		var pipelineOverviews []*runtime.PipelineOverview
-		for _, pl := range pipelines {
-			pipelineOverviews = append(pipelineOverviews, &runtime.PipelineOverview{
-				ScopeId:       pl.ScopeID,
-				EnvironmentId: pl.EnvironmentID,
-				PipelineKey:   pl.PipelineKey,
-				PipelineName:  pl.PipelineName,
-				// 公开 overview 链路也带上管理端配置的排序语义,消费端无需管理员凭据即可还原顺序。
-				SortOrder: int32(pl.SortOrder), // #nosec G115 -- sort order is a small non-negative int
-			})
-		}
-
 		envOverviews = append(envOverviews, &runtime.EnvironmentOverview{
 			EnvironmentId:   env.EnvironmentID,
 			EnvironmentKey:  env.EnvironmentKey,
 			EnvironmentName: env.EnvironmentName,
-			Pipelines:       pipelineOverviews,
+			Pipelines:       byEnvID[env.EnvironmentID],
 			SortOrder:       int32(env.SortOrder), // #nosec G115 -- sort order is a small non-negative int
 		})
 	}
@@ -56,6 +57,27 @@ func (s *Service) GetRuntimeOverview(ctx context.Context) (*runtime.RuntimeOverv
 			List:  envOverviews,
 		},
 	}, nil
+}
+
+// RuntimeOverviewETag builds a deterministic strong ETag for /api/v1/runtime/overview.
+func RuntimeOverviewETag(resp *runtime.RuntimeOverviewResponse) string {
+	if resp == nil || resp.Data == nil {
+		return `"empty"`
+	}
+	h := sha256.New()
+	for _, env := range resp.Data.List {
+		if env == nil {
+			continue
+		}
+		_, _ = fmt.Fprintf(h, "e:%s:%s:%d|", env.EnvironmentId, env.EnvironmentKey, env.SortOrder)
+		for _, pl := range env.Pipelines {
+			if pl == nil {
+				continue
+			}
+			_, _ = fmt.Fprintf(h, "p:%s:%s:%d|", pl.ScopeId, pl.PipelineKey, pl.SortOrder)
+		}
+	}
+	return `"` + hex.EncodeToString(h.Sum(nil))[:32] + `"`
 }
 
 func extractAssetIDsFromCommonConfigs(configs []*common.ResourceConfig) []string {

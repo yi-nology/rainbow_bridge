@@ -70,6 +70,7 @@ type Service struct {
 	passwordOps      *authComputeLimiter
 	authLockout      authLockoutBackend
 	runtimeSnapshots *releaseSnapshotCache
+	releaseZipCache  *releaseZipCache
 	backup           *backup.Manager
 	auditLedger      *audit.Ledger
 	producerVersion  string
@@ -86,6 +87,7 @@ func NewService(db *gorm.DB, redisClient *redis.Client, basePath string, cfg *co
 		passwordOps:      newAuthComputeLimiter(authPasswordConcurrent),
 		authLockout:      newRedisAuthLockout(redisClient),
 		runtimeSnapshots: newReleaseSnapshotCache(releaseSnapshotCacheMaxEntries, releaseSnapshotCacheTTL),
+		releaseZipCache:  newReleaseZipCache(releaseZipCacheMaxEntries, releaseZipCacheMaxItem, releaseZipCacheMaxBytes, releaseZipCacheTTL),
 	}
 	s.control, s.controlErr = maintcontrol.New(cfg)
 	s.logic.assetReferences = assetReferencePolicy{basePath: s.basePath, originAllowed: s.OriginAllowed}

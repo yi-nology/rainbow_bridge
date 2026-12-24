@@ -131,6 +131,9 @@ func (s *Service) DeleteRelease(ctx context.Context, input ReleaseDeleteInput) (
 	if s.runtimeSnapshots != nil && result != nil {
 		s.runtimeSnapshots.delete(snapshotID)
 	}
+	if s.releaseZipCache != nil && result != nil {
+		s.releaseZipCache.delete(snapshotID)
+	}
 	return result, nil
 }
 

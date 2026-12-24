@@ -303,14 +303,28 @@ func RuntimeReleaseStatic(ctx context.Context, c *app.RequestContext) {
 		PipelineKey:        pipelineKey,
 		Version:            c.Query("version"),
 		ExpectedSnapshotID: c.Query("expected_snapshot_id"),
+		IfNoneMatch:        string(c.GetHeader("If-None-Match")),
 	})
 	if err != nil {
 		writeStaticExportError(c, err)
 		return
 	}
+	if result.NotModified {
+		c.Header("Cache-Control", "no-store")
+		c.Header("ETag", result.ETag)
+		c.Header("X-Rainbow-Snapshot-Id", result.SnapshotID)
+		c.Header("X-Rainbow-Version", result.Version)
+		observability.Default().RuntimeZip304Total.Inc()
+		c.SetStatusCode(consts.StatusNotModified)
+		c.Response.ResetBody()
+		return
+	}
 	// 临时包在整次响应(含流式发送)结束后清理
 	defer os.Remove(result.TempPath)
 	c.Header("Cache-Control", "no-store")
+	if result.ETag != "" {
+		c.Header("ETag", result.ETag)
+	}
 	c.Header("Content-Type", "application/zip")
 	c.Header("X-Rainbow-Snapshot-Id", result.SnapshotID)
 	c.Header("X-Rainbow-Version", result.Version)
@@ -328,12 +342,21 @@ func Asset(ctx context.Context, c *app.RequestContext) {
 		})
 		return
 	}
-	contentType, payload, err := svc.ReleaseAssetDownload(handler.EnrichContext(ctx, c), parts[0], parts[1])
+	contentType, payload, sha256Hex, err := svc.ReleaseAssetDownloadWithDigest(handler.EnrichContext(ctx, c), parts[0], parts[1])
 	if err != nil {
 		writeAssetError(c, err)
 		return
 	}
+	etag := service.ReleaseAssetETag(sha256Hex)
 	c.Header("Cache-Control", "no-store")
+	c.Header("ETag", etag)
+	c.Header("X-Rainbow-Content-SHA256", sha256Hex)
+	if service.ETagMatchesIfNoneMatch(string(c.GetHeader("If-None-Match")), etag) {
+		observability.Default().Runtime304Total.Inc()
+		c.SetStatusCode(consts.StatusNotModified)
+		c.Response.ResetBody()
+		return
+	}
 	c.Data(consts.StatusOK, contentType, payload)
 }
 

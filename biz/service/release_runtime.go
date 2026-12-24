@@ -190,48 +190,54 @@ func verifyReleaseReadIntegrity(ctx context.Context, l *Logic, storage releaseAs
 
 // ReleaseAssetDownload 仅从已提交清单定位本版本文件;先校验完整 SHA-256 再返回字节。
 func (s *Service) ReleaseAssetDownload(ctx context.Context, snapshotID, assetID string) (string, []byte, error) {
+	contentType, payload, _, err := s.ReleaseAssetDownloadWithDigest(ctx, snapshotID, assetID)
+	return contentType, payload, err
+}
+
+// ReleaseAssetDownloadWithDigest verifies integrity and returns content type, verified bytes, and SHA-256 hex digest.
+func (s *Service) ReleaseAssetDownloadWithDigest(ctx context.Context, snapshotID, assetID string) (string, []byte, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, writeGateTotalTimeout)
 	defer cancel()
 	snapshotID = strings.TrimSpace(snapshotID)
 	assetID = strings.TrimSpace(assetID)
 	if snapshotID == "" || assetID == "" {
-		return "", nil, releaseInvalidRequestError("snapshot_id and asset_id are required")
+		return "", nil, "", releaseInvalidRequestError("snapshot_id and asset_id are required")
 	}
 	version, err := s.logic.releaseDAO.GetVersionBySnapshotID(ctx, s.logic.db, snapshotID)
 	if err != nil {
 		if db.IsReleaseNotFound(err) {
-			return "", nil, releaseAssetNotFoundError(snapshotID, assetID)
+			return "", nil, "", releaseAssetNotFoundError(snapshotID, assetID)
 		}
-		return "", nil, releaseInternalError(err)
+		return "", nil, "", releaseInternalError(err)
 	}
 	if version.DeletedAt != nil {
-		return "", nil, releaseVersionDeletedError()
+		return "", nil, "", releaseVersionDeletedError()
 	}
 	active, err := db.ScopeIsActive(ctx, s.logic.db, version.ScopeID)
 	if err != nil {
-		return "", nil, releaseInternalError(err)
+		return "", nil, "", releaseInternalError(err)
 	}
 	if !active {
-		return "", nil, scopeDeletedError("release asset belongs to a deleted scope")
+		return "", nil, "", scopeDeletedError("release asset belongs to a deleted scope")
 	}
 	asset, err := s.logic.releaseDAO.GetAsset(ctx, s.logic.db, snapshotID, assetID)
 	if err != nil {
 		if db.IsReleaseNotFound(err) {
-			return "", nil, releaseAssetNotFoundError(snapshotID, assetID)
+			return "", nil, "", releaseAssetNotFoundError(snapshotID, assetID)
 		}
-		return "", nil, releaseInternalError(err)
+		return "", nil, "", releaseInternalError(err)
 	}
 	storage, err := s.snapshotStore(ctx, s.logic, version)
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
 	payload, err := storage.readAssetBytes(snapshotID, assetID, asset.Size, asset.Sha256)
 	if err != nil {
-		return "", nil, err
+		return "", nil, "", err
 	}
 	contentType := strings.TrimSpace(asset.ContentType)
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	return contentType, payload, nil
+	return contentType, payload, asset.Sha256, nil
 }

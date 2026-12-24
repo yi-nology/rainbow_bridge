@@ -28,6 +28,8 @@ type DomainMetrics struct {
 	CacheTwoLevelEvictions prometheus.Counter
 	Runtime304Total        prometheus.Counter
 	RuntimeSnapshotHits    prometheus.Counter
+	RuntimeZip304Total     prometheus.Counter
+	RuntimeZipCacheHits    prometheus.Counter
 	WriteLockDuration      prometheus.Histogram
 	WriteLockTimeouts      prometheus.Counter
 	WriteLockReleaseErrors prometheus.Counter
@@ -152,6 +154,18 @@ func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
 			Name:      "snapshot_cache_hits_total",
 			Help:      "Total immutable verified runtime snapshot cache hits avoiding repeated storage/hash reads.",
 		}),
+		RuntimeZip304Total: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "runtime",
+			Name:      "zip_export_304_not_modified_total",
+			Help:      "Total static release ZIP export requests short-circuited with HTTP 304 via If-None-Match.",
+		}),
+		RuntimeZipCacheHits: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "rainbow_bridge",
+			Subsystem: "runtime",
+			Name:      "zip_export_cache_hits_total",
+			Help:      "Total static release ZIP exports served from the bounded immutable archive cache.",
+		}),
 		WriteLockDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: "rainbow_bridge",
 			Subsystem: "writelock",
@@ -204,6 +218,8 @@ func NewDomainMetrics(reg prometheus.Registerer) *DomainMetrics {
 		m.CacheTwoLevelEvictions,
 		m.Runtime304Total,
 		m.RuntimeSnapshotHits,
+		m.RuntimeZip304Total,
+		m.RuntimeZipCacheHits,
 		m.WriteLockDuration,
 		m.WriteLockTimeouts,
 		m.WriteLockReleaseErrors,

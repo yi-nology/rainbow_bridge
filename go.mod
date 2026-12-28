@@ -21,7 +21,7 @@ require (
 	github.com/oekit/hertz v0.19.3
 	github.com/oekit/hertz/health/redischeck v0.1.2
 	github.com/oekit/hertz/hertzotel v0.1.3
-	github.com/oekit/logx v0.15.1
+	github.com/oekit/logx v0.19.0
 	github.com/oekit/logx/sink v0.1.4
 	github.com/oekit/middleware v0.31.0
 	github.com/oekit/pkg v0.85.0
@@ -29,6 +29,8 @@ require (
 	github.com/oekit/tracing v0.7.0
 	github.com/oekit/tracing/gormotel v0.1.1
 	github.com/oekit/tracing/redisotel v0.1.1
+	github.com/prometheus/client_golang v1.25.0
+	github.com/prometheus/client_model v0.6.3
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/yi-nology/goagent-kernel v0.101.0
 	github.com/yi-nology/goagent-runtime v0.21.2
@@ -100,8 +102,6 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/philhofer/fwd v1.2.1 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
-	github.com/prometheus/client_golang v1.25.0 // indirect
-	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.72.0 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
 	github.com/redis/go-redis/extra/rediscmd/v9 v9.24.1 // indirect

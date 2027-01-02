@@ -14,21 +14,23 @@ require (
 	github.com/oagentkit/obs v0.12.0
 	github.com/oagentkit/queue v0.13.3
 	github.com/oagentkit/toolgate v0.19.0
-	github.com/oekit/bootstrap v0.9.2
-	github.com/oekit/concurrency v0.51.0
-	github.com/oekit/core v0.23.1
+	github.com/oekit/bootstrap v0.9.6
+	github.com/oekit/concurrency v0.55.9
+	github.com/oekit/core v0.26.0
 	github.com/oekit/data v0.28.1
-	github.com/oekit/hertz v0.19.3
+	github.com/oekit/hertz v0.22.9
 	github.com/oekit/hertz/health/redischeck v0.1.2
 	github.com/oekit/hertz/hertzotel v0.1.3
-	github.com/oekit/logx v0.15.1
+	github.com/oekit/logx v0.20.2
 	github.com/oekit/logx/sink v0.1.4
-	github.com/oekit/middleware v0.31.0
-	github.com/oekit/pkg v0.85.0
+	github.com/oekit/middleware v0.34.7
+	github.com/oekit/pkg v0.95.2
 	github.com/oekit/redisx v0.23.0
-	github.com/oekit/tracing v0.7.0
+	github.com/oekit/tracing v0.11.2
 	github.com/oekit/tracing/gormotel v0.1.1
 	github.com/oekit/tracing/redisotel v0.1.1
+	github.com/prometheus/client_golang v1.25.0
+	github.com/prometheus/client_model v0.6.3
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/yi-nology/goagent-kernel v0.101.0
 	github.com/yi-nology/goagent-runtime v0.21.2
@@ -66,7 +68,7 @@ require (
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/goph/emperror v0.17.2 // indirect
-	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
+	github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0 // indirect
 	github.com/hertz-contrib/obs-opentelemetry/tracing v0.4.1 // indirect
 	github.com/hertz-contrib/requestid v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
@@ -92,18 +94,17 @@ require (
 	github.com/oagentkit/promptx v0.12.1 // indirect
 	github.com/oagentkit/textx v0.16.0 // indirect
 	github.com/oagentkit/tools v0.21.0 // indirect
-	github.com/oekit/authx v0.19.0 // indirect
+	github.com/oekit/authx v0.26.3 // indirect
 	github.com/oekit/core/transport/hertzbridge v0.1.2 // indirect
-	github.com/oekit/metrics v0.4.4 // indirect
-	github.com/oekit/registry v0.11.5 // indirect
+	github.com/oekit/metrics v0.8.4 // indirect
+	github.com/oekit/registry v0.12.4 // indirect
 	github.com/oekit/workflow v0.11.7 // indirect
+	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/philhofer/fwd v1.2.1 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
-	github.com/prometheus/client_golang v1.25.0 // indirect
-	github.com/prometheus/client_model v0.6.3 // indirect
-	github.com/prometheus/common v0.72.0 // indirect
-	github.com/prometheus/procfs v0.22.0 // indirect
+	github.com/prometheus/common v0.74.0 // indirect
+	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/redis/go-redis/extra/rediscmd/v9 v9.24.1 // indirect
 	github.com/redis/go-redis/extra/redisotel/v9 v9.24.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
@@ -134,10 +135,9 @@ require (
 	go.opentelemetry.io/otel/sdk v1.48.0 // indirect
 	go.opentelemetry.io/otel/sdk/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
-	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
-	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
+	go.opentelemetry.io/proto/otlp v1.12.0 // indirect
+	go.opentelemetry.io/proto/slim/otlp v1.12.0 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
-	go.uber.org/multierr v1.11.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/arch v0.34.0 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
@@ -145,10 +145,10 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
-	google.golang.org/genproto v0.0.0-20261026165753-2ffab32bce7e // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
-	google.golang.org/grpc v1.85.0 // indirect
+	google.golang.org/genproto v0.0.0-20261214173527-5f09e1c32006 // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261214173527-5f09e1c32006 // indirect
+	google.golang.org/grpc v1.86.0 // indirect
 	gopkg.in/ini.v1 v1.68.0 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	modernc.org/libc v1.83.3 // indirect

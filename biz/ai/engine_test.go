@@ -347,7 +347,7 @@ func TestDriftDiagnosisAndGovernedAgentSessionAndSSE(t *testing.T) {
 	if eng.SSEHandler() == nil {
 		t.Fatal("expected non-nil SSE responder")
 	}
-	events := eng.replaySSEEvents(0)
+	events := eng.replaySSEEvents(context.Background(), 0)
 	if len(events) == 0 || events[len(events)-1].ID == 0 {
 		t.Fatalf("expected replayable SSE events with monotonic IDs, got %+v", events)
 	}

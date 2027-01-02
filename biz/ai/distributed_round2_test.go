@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -108,7 +109,7 @@ func TestCrossReplicaSSERedisCursorReplayAcrossRestartAndPartition(t *testing.T)
 
 	// Brand-new Pod C (empty in-memory replay buffer, simulating pod failover/restart).
 	podC, _, _ := buildReplicaEngine(t, openSharedSQLiteDB(t, dbPath))
-	replayed := podC.replaySSEEvents(localIDs[0])
+	replayed := podC.replaySSEEvents(context.Background(), localIDs[0])
 	if len(replayed) != 2 {
 		t.Fatalf("expected 2 replayed events after cursor %d on fresh Pod C, got %d (%+v)", localIDs[0], len(replayed), replayed)
 	}

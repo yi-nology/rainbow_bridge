@@ -160,7 +160,7 @@ func TestChaosPubSubPartitionAndCursorRecovery(t *testing.T) {
 
 	// Fresh Pod C reconnects with Last-Event-ID = liveID - 2 -> replays all 3 events across the partition!
 	podC, _, _ := buildReplicaEngine(t, openSharedSQLiteDB(t, dbPath))
-	replayed := podC.replaySSEEvents(liveID - 3)
+	replayed := podC.replaySSEEvents(context.Background(), liveID - 3)
 	if len(replayed) < 3 {
 		t.Fatalf("expected at least 3 replayed events across partition on fresh Pod C, got %d", len(replayed))
 	}

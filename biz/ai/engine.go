@@ -843,7 +843,7 @@ func (e *Engine) handleRemoteSSEEvent(ev CrossReplicaEvent) {
 	observability.Default().SSEEventsPublished.WithLabelValues("remote").Inc()
 }
 
-func (e *Engine) replaySSEEvents(after uint64) []sse.Event {
+func (e *Engine) replaySSEEvents(ctx context.Context, after uint64) []sse.Event {
 	const replayLimit = 256
 	var out []sse.Event
 	var maxDBID uint64

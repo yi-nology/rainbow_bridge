@@ -25,7 +25,7 @@ require (
 	github.com/oekit/logx/sink v0.1.4
 	github.com/oekit/middleware v0.34.7
 	github.com/oekit/pkg v0.95.2
-	github.com/oekit/redisx v0.23.0
+	github.com/oekit/redisx v0.27.6
 	github.com/oekit/tracing v0.11.2
 	github.com/oekit/tracing/gormotel v0.1.1
 	github.com/oekit/tracing/redisotel v0.1.1

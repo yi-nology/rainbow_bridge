@@ -229,8 +229,8 @@ github.com/oekit/middleware v0.34.7 h1:NsEwAqO3TNXucgR8W09AoxNo63cMj3BAa336oQOSR
 github.com/oekit/middleware v0.34.7/go.mod h1:mQ8XlInVD/86/eDeorZZbim14AzyLThjtsDKvRXMS3Y=
 github.com/oekit/pkg v0.95.2 h1:K37Un89jY+SV72s3j7apHQbwfSMI/28MJbCO9C/nOJ4=
 github.com/oekit/pkg v0.95.2/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
-github.com/oekit/redisx v0.23.0 h1:mFEbxHFNF+AYdEQWRiMrr7oVboEhH9BqaMBt72/uOjw=
-github.com/oekit/redisx v0.23.0/go.mod h1:QmnZAh+GZRluAjfoq/eAMPdo9NhU0zmA5kfXRq+fyEg=
+github.com/oekit/redisx v0.27.6 h1:noLMHCdhR+OpXKH5K7Dvl4JUayW/Pr0Lkz+PYRwBmFE=
+github.com/oekit/redisx v0.27.6/go.mod h1:2lL9oinaiEvNW2DgCsfvYPPGkC3rFAEE4Rcfs1AY0mU=
 github.com/oekit/registry v0.12.4 h1:qdntv64RcwLbo83HZSE0N/eEe1AMNs1vpKyeH7iPKqg=
 github.com/oekit/registry v0.12.4/go.mod h1:SKniG5ImcSWGTVhj/zQOHJR1EW2ELz93YdL6Ipcd/wQ=
 github.com/oekit/tracing v0.11.2 h1:1qaXzNF9taL9sqmjRXY4NIseTXfLy/8+z4A0rBQilCw=

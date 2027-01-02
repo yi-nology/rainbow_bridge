@@ -9,11 +9,11 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/oagentkit/agent v0.18.3
-	github.com/oagentkit/guardx v0.34.0
+	github.com/oagentkit/guardx v0.34.1
 	github.com/oagentkit/llm v0.27.4
 	github.com/oagentkit/obs v0.12.0
 	github.com/oagentkit/queue v0.13.3
-	github.com/oagentkit/toolgate v0.19.0
+	github.com/oagentkit/toolgate v0.19.1
 	github.com/oekit/bootstrap v0.9.6
 	github.com/oekit/concurrency v0.55.9
 	github.com/oekit/core v0.26.0
@@ -32,7 +32,7 @@ require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/redis/go-redis/v9 v9.24.1
-	github.com/yi-nology/goagent-kernel v0.101.0
+	github.com/yi-nology/goagent-kernel v0.102.1
 	github.com/yi-nology/goagent-runtime v0.21.2
 	github.com/yi-nology/goagent-runtime/bridge v0.3.0
 	golang.org/x/crypto v0.62.0
@@ -49,14 +49,14 @@ require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
-	github.com/buger/jsonparser v1.6.1 // indirect
+	github.com/buger/jsonparser v1.7.0 // indirect
 	github.com/bytedance/gopkg v0.1.4 // indirect
 	github.com/bytedance/sonic v1.16.0 // indirect
 	github.com/bytedance/sonic/loader v0.5.3 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cloudwego/base64x v0.1.7 // indirect
-	github.com/cloudwego/eino v0.9.23 // indirect
+	github.com/cloudwego/eino v0.9.24 // indirect
 	github.com/cloudwego/eino-ext/components/model/openai v0.1.13 // indirect
 	github.com/cloudwego/eino-ext/libs/acl/openai v0.1.17 // indirect
 	github.com/cloudwego/gopkg v0.2.1 // indirect
@@ -90,7 +90,7 @@ require (
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/ncruces/go-strftime v1.2.2 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oagentkit/mcpkit v0.16.1 // indirect
+	github.com/oagentkit/mcpkit v0.16.2 // indirect
 	github.com/oagentkit/promptx v0.12.1 // indirect
 	github.com/oagentkit/textx v0.16.0 // indirect
 	github.com/oagentkit/tools v0.21.0 // indirect
@@ -140,7 +140,7 @@ require (
 	go.uber.org/atomic v1.12.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/arch v0.34.0 // indirect
-	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
+	golang.org/x/exp v0.0.0-20261221221335-b60be12c2001 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect

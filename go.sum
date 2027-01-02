@@ -181,8 +181,8 @@ github.com/nikolalohinski/gonja v1.5.3/go.mod h1:RmjwxNiXAEqcq1HeK5SSMmqFJvKOfTf
 github.com/nyaruka/phonenumbers v1.0.55/go.mod h1:sDaTZ/KPX5f8qyV9qN+hIm+4ZBARJrupC6LuhshJq1U=
 github.com/oagentkit/agent v0.18.3 h1:Y88M2ipqrpTDfs6zSrYHvA6e5YOrIqovZ83W8LKDMas=
 github.com/oagentkit/agent v0.18.3/go.mod h1:aYNrNOL+FqCHbohn3sXsZCeBc4OxSGmfAHLppmT/f1M=
-github.com/oagentkit/guardx v0.34.0 h1:Rb9PpGvgG9vuK2jqeJSYwOHO37x6s12iDRrVDPGt5qw=
-github.com/oagentkit/guardx v0.34.0/go.mod h1:uevgkv1mj7zcqOOxhQITG5j8oSFPAqHM+fXfEzKNDLQ=
+github.com/oagentkit/guardx v0.34.15 h1:4VjoVAFqlQwgV8gK6i0OhkD/te8DjGRDAtzH94mRdrg=
+github.com/oagentkit/guardx v0.34.15/go.mod h1:QgIdtusDG3uwSZAVk3mlbknduIdS3FurBYhoNkYgkjQ=
 github.com/oagentkit/llm v0.27.4 h1:pa5B61r0Minu9rJAfywhvnYLq8WK6svbntWXKZtRQDA=
 github.com/oagentkit/llm v0.27.4/go.mod h1:VMdON+QijfMYc43aISAEXpuAAZ4YLdJtkikcfziieMU=
 github.com/oagentkit/mcpkit v0.16.1 h1:9hG8st6KraeZDUjA5Zz0HCVW0aL5cl4+Xp+pOG01doo=

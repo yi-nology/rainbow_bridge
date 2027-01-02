@@ -9,7 +9,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/oagentkit/agent v0.18.3
-	github.com/oagentkit/guardx v0.34.0
+	github.com/oagentkit/guardx v0.34.15
 	github.com/oagentkit/llm v0.27.4
 	github.com/oagentkit/obs v0.12.0
 	github.com/oagentkit/queue v0.13.3
